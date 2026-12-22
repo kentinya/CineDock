@@ -1,4 +1,4 @@
-# Media Inbox 115。首次启动会生成 data/config.yaml。以下 ID 和来源仅为示例。
+# CineDock。首次启动会生成 data/config.yaml。以下 ID 和来源仅为示例。
 system:
   providers: {source: telegram, notify: []}
   save_dirs: {默认: "123456"}

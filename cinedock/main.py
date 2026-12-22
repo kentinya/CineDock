@@ -1,0 +1,252 @@
+"""CineDock 入口。
+
+用法::
+
+    python -m cinedock.main --dry-run     # 模拟运行：样例消息 → 识别 → 审批 → 转存 → 核验，全在内存里
+    python -m cinedock.main               # 正常运行：Telegram 监听 + Worker 长驻
+
+--dry-run 用内置默认配置、模拟消息源与内存网盘（见 ``providers/dryrun.py``），不读本机的配置与密钥，
+不访问网络，走的是与正常运行相同的识别、选集与核验逻辑。
+
+运行文件都在 data/ 下（见 ``core/paths.py``）；配置与密钥在管理台修改。首次启动时写出默认配置。
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import logging
+import time
+
+from .core import logsetup, paths
+from .core.bootstrap import open_service
+from .core.config import load_env, normalize_config, source_bots
+from .core.contracts import PipelineContext, RawMessage, TaskState
+from .core.pipeline import Pipeline
+from .core.registry import discover
+from .core.store import Store
+from .core.worker import Worker
+
+
+# 审批超时扫描间隔（秒）
+SWEEP_INTERVAL_SEC = 3600
+
+
+async def _run_dry() -> int:
+    """模拟运行：内置默认配置 + 模拟消息源 + 内存网盘，打印每条任务的轨迹与转存结果。"""
+    from .providers import dryrun
+    reg = discover()
+    log = logging.getLogger("cinedock.dry")
+    storage = dryrun.install(reg)
+    dirs = {alias: str(storage.drive.mkdir(0, alias)) for alias in ("电影", "剧集", "动漫")}
+    cfg = normalize_config({
+        "save_dirs": {**dirs, "默认": "0"},
+        "providers": {"source": "dryrun", "notify": ["console"]},
+        "defaults": {"parser": "regex", "storage": "dryrun"},
+        "sources": [
+            {"bot": "@example_tv_bot", "approval_mode": "manual", "save_to": "剧集",
+             "filters": {"must_have": ["115."], "block_keywords": ["招商", "广告", "更多资源关注"]}},
+            {"bot": "@example_movie_bot", "approval_mode": "auto", "save_to": "电影",
+             "filters": {"must_have": ["115."], "block_keywords": ["招商", "广告"]}},
+        ],
+    })
+    reg.validate_config(cfg)
+    store = Store(":memory:")
+    pipeline = Pipeline(reg, store, cfg, require_inventory=True)
+    # 模拟空媒体库，整个冒烟过程不联网，也不读取生产凭据。
+    class EmptyLibrary:
+        name = "jellyfin"
+        event = "on_daily"
+        provides = {"external_library": "snapshot"}
+
+        def snapshot(self):
+            return {"plugin": self.name, "complete": True, "series": [], "movies": []}
+
+    reg.add_listener(EmptyLibrary())
+
+    async def emit(raw: RawMessage) -> None:
+        await pipeline.accept(PipelineContext(raw=raw))
+
+    await reg.get_provider("source", "dryrun").listen(emit)
+    # 与正式运行走同一条路径：Worker 识别并转存，排干队列后退出
+    await Worker(pipeline, store, concurrency=2).run(drain=True)
+    # 模拟人工：把所有 pending_approval 都批准，再排干一次，演示完整转存链路
+    for r in store.list_by_state(TaskState.PENDING_APPROVAL, 100):
+        log.info("模拟人工确认：%s（%s）", r["task_id"], r["title"])
+        store.set_state(r["task_id"], TaskState.QUEUED, expected=TaskState.PENDING_APPROVAL)
+    await Worker(pipeline, store, concurrency=2).run(drain=True)
+
+    counts = store.counts_by_state()
+    print("\n================= 模拟运行结果 =================")
+    print("状态计数：", counts)
+    print("\n各任务轨迹：")
+    for st in (TaskState.DONE, TaskState.REJECTED, TaskState.SKIPPED, TaskState.NEED_MANUAL, TaskState.FAILED):
+        for r in store.list_by_state(st, 100):
+            ctx = store.get_task(r["task_id"])
+            print(f"\n[{st.value}] {r['title'] or r['task_id']}  (来源 {ctx.raw.source})")
+            for t in ctx.trail:
+                print(f"    · {t}")
+    print("\n原名转存的文件（内存网盘）：")
+    for row in store.list_by_state(TaskState.DONE, 100):
+        task = store.get_task(row["task_id"])
+        for item in task.result["landed"]:
+            print("    ", item["name"])
+    done, rejected = counts.get("done", 0), counts.get("rejected", 0)
+    ok = done >= 2 and rejected >= 1     # 2 条资源应转存成功、1 条广告应被拒
+    print("\n冒烟判定：", "✅ PASS" if ok else "❌ FAIL", f"(done={done}, rejected={rejected})")
+    print("================================================\n")
+    store.close()
+    return 0 if ok else 1
+
+
+def _lasted(seconds: float) -> str:
+    """「约 3 小时 32 分钟」这样的时长（不足 1 分钟按 1 分钟）。"""
+    minutes = max(1, round(seconds / 60))
+    hours, minutes = divmod(minutes, 60)
+    return "约 " + " ".join(filter(None, [f"{hours} 小时" if hours else "", f"{minutes} 分钟" if minutes else ""]))
+
+
+async def _serve_fetch(store: Store, source, request: dict) -> None:
+    """管理台「获取最近消息」：监听会话只在主进程里，由这里代为读取并写回数据库。"""
+    try:
+        if not hasattr(source, "recent"):
+            raise RuntimeError("当前消息源不支持读取历史消息")
+        messages = await asyncio.wait_for(source.recent(request["bot"], request["max_count"]), 20)
+    except asyncio.CancelledError:
+        store.finish_source_fetch(request["id"], error="主进程正在切换消息源")
+        raise
+    except Exception as exc:  # noqa: BLE001 - 读取失败交给管理台改用已收到的消息
+        store.finish_source_fetch(request["id"], error=str(exc)[:200] or type(exc).__name__)
+        return
+    store.finish_source_fetch(request["id"], messages=messages)
+
+
+async def _source_loop(pipeline: Pipeline, emit, *, poll_interval: float = 1) -> None:
+    """监听来源、目标清单都跟随有效配置；切换来源先关闭旧会话。
+
+    断开（含还没配置或登录 Telegram）超过 telegram.alert_after_sec（默认 120 秒）告警一次，恢复后发送恢复通知；
+    监听意外停止时先落告警再退出，由容器重启拉起，告警经 Outbox 在新进程中送达。
+    """
+    while True:
+        alert_after = int(pipeline.cfg["telegram"]["alert_after_sec"])
+        name = pipeline.cfg["providers"]["source"]
+        source = pipeline.reg.get_provider("source", name)
+        if hasattr(source, "configure"):
+            source.configure([bot for item in pipeline.cfg["sources"] for bot in source_bots(item)])
+        if hasattr(source, "bind_watermark"):
+            source.bind_watermark(pipeline.store.source_watermark)
+        listener = asyncio.create_task(source.listen(emit))
+        fetches: set[asyncio.Task] = set()  # 管理台请求读取的最近消息，见 _serve_fetch
+        status, error = "stopped", None
+        down_since = time.monotonic()
+        backfilled = getattr(source, "backfilled", 0)
+        try:
+            while pipeline.cfg["providers"]["source"] == name:
+                if listener.done():
+                    await listener
+                    raise RuntimeError("消息源意外停止")
+                if hasattr(source, "configure"):
+                    source.configure([bot for item in pipeline.cfg["sources"] for bot in source_bots(item)])
+                if getattr(source, "backfilled", 0) > backfilled:
+                    count, backfilled = source.backfilled - backfilled, source.backfilled
+                    logging.getLogger("cinedock").info("补拉 %s 条消息", count)
+                health = source.health() if hasattr(source, "health") else {"status": "unobserved"}
+                down_for = float(health.pop("down_for", 0) or 0)  # 每秒都在变，不写进心跳
+                pipeline.store.heartbeat("source", provider=name, config_revision=pipeline.revision, **health)
+                if health.get("status") in ("connected", "unobserved"):
+                    lasted = time.monotonic() - down_since if down_since is not None else 0
+                    down_since = None
+                    pipeline.store.clear_alert("source", f"消息源 {name} 已恢复连接"
+                                               + (f"，断开了{_lasted(lasted)}" if lasted >= 60 else ""),
+                                               pipeline.notify_targets())
+                    for request in pipeline.store.claim_source_fetches():
+                        fetch = asyncio.create_task(_serve_fetch(pipeline.store, source, request))
+                        fetches.add(fetch)
+                        fetch.add_done_callback(fetches.discard)
+                elif down_since is None:
+                    down_since = time.monotonic() - down_for  # 从断开的那一刻算，而不是发现的时候
+                elif time.monotonic() - down_since >= alert_after:
+                    problem = health.get("error") or (f"消息源 {name} 已断开超过 {alert_after // 60 or 1} 分钟，"
+                                                      "期间消息将在重连后补拉")
+                    pipeline.store.raise_alert("source", problem, pipeline.notify_targets())
+                await asyncio.sleep(poll_interval)
+        except Exception as exc:
+            status, error = "failed", type(exc).__name__
+            pipeline.store.raise_alert(
+                "source", f"消息源 {name} 意外停止（{error}），进程将退出并由容器重启",
+                pipeline.notify_targets())
+            raise
+        finally:
+            for task in (listener, *fetches):
+                task.cancel()
+            await asyncio.gather(listener, *fetches, return_exceptions=True)
+            try:
+                if hasattr(source, "close"):
+                    await source.close()
+            except Exception as exc:
+                status, error = "failed", type(exc).__name__
+                raise
+            finally:
+                pipeline.store.heartbeat("source", provider=name, status=status, error=error)
+
+async def _run_live() -> int:
+    from .providers.rss import listen_rss
+    load_env(str(paths.ENV_FILE))
+    service = open_service()
+    store, pipeline = service.store, service.pipeline
+    reg, cfg = pipeline.reg, pipeline.cfg
+    log = logging.getLogger("cinedock")
+    log.info("已注册：%s", reg.summary())
+    for name in reg.unclaimed_sections(cfg):
+        log.warning("配置 %s 没有对应的插件，已忽略", name)
+    tasks = []
+    try:
+        async def emit(raw: RawMessage) -> None:
+            await pipeline.accept(PipelineContext(raw=raw))
+
+        worker = Worker(pipeline, store, concurrency=cfg["runtime"]["concurrency"])
+
+        async def sweep_loop() -> None:
+            while True:
+                await pipeline.sweep_approval_timeouts()
+                await asyncio.sleep(SWEEP_INTERVAL_SEC)
+
+        tasks = [asyncio.create_task(coro) for coro in (
+            _source_loop(pipeline, emit), listen_rss(pipeline, emit), worker.run(), sweep_loop(),
+        )]
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            await task
+        raise RuntimeError("常驻服务意外停止")
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        store.close()
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(prog="cinedock")
+    ap.add_argument("--dry-run", action="store_true", help="无依赖端到端冒烟")
+    args = ap.parse_args()
+    logsetup.setup(to_file=not args.dry_run)
+    async def run_with_signals():
+        import signal
+        loop = asyncio.get_running_loop()
+        task = asyncio.current_task()
+        loop.add_signal_handler(signal.SIGTERM, task.cancel)
+        try:
+            return await (_run_dry() if args.dry_run else _run_live())
+        except asyncio.CancelledError:
+            return 0
+        finally:
+            loop.remove_signal_handler(signal.SIGTERM)
+    try:
+        code = asyncio.run(run_with_signals())
+    except KeyboardInterrupt:
+        code = 0
+    raise SystemExit(code)
+
+
+if __name__ == "__main__":
+    main()

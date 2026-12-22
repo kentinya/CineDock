@@ -30,7 +30,7 @@ export function Layout() {
       <AppBackdrop path={dashboard?.backdrop ?? null} />
       <header className="border-b border-border bg-card/95">
         <div className="mx-auto flex max-w-screen-2xl flex-wrap items-center gap-3 px-4 py-3 sm:px-7">
-          <div className="flex items-center gap-2 font-semibold"><BrandMark className="size-7" />Media Inbox 115</div>
+          <div className="flex items-center gap-2 font-semibold"><BrandMark className="size-7" />CineDock</div>
           <nav className="order-last flex w-full gap-1 sm:order-none sm:ml-4 sm:w-auto">
             {pages.map(([path, label]) => (
               <NavLink key={path} to={'/' + path} className={({ isActive }) => cn(

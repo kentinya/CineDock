@@ -12,10 +12,10 @@ from unittest.mock import patch
 
 import yaml
 
-from media_inbox.core import secret_store
-from media_inbox.core.config import (ensure_config, find_source, load_config, normalize_config, render, to_file,
+from cinedock.core import secret_store
+from cinedock.core.config import (ensure_config, find_source, load_config, normalize_config, render, to_file,
                                 without_sources)
-from media_inbox.core.registry import Registry, discover
+from cinedock.core.registry import Registry, discover
 
 
 SAMPLE = {
@@ -48,7 +48,7 @@ class TestFileStructure(unittest.TestCase):
         self.assertIn("sources", data["system"])
         self.assertNotIn("plugins", data["system"])
         text = render(cfg)
-        self.assertTrue(text.startswith("# Media Inbox 115 配置"))
+        self.assertTrue(text.startswith("# CineDock 配置"))
         self.assertEqual(normalize_config(yaml.safe_load(text)), cfg)
 
     def test_example_config_is_valid(self):
@@ -79,7 +79,7 @@ class TestPluginSettings(unittest.TestCase):
     def test_builtin_settings_does_not_import_plugins_without_settings_module(self):
         """读配置调用 builtin_settings 时，不能提前导入没有 settings.py 的内置插件并触发 @register。"""
         import importlib
-        from media_inbox.core import registry
+        from cinedock.core import registry
         registry.builtin_settings.cache_clear()
         imported: list[str] = []
         real_import = importlib.import_module
@@ -94,7 +94,7 @@ class TestPluginSettings(unittest.TestCase):
         finally:
             registry.builtin_settings.cache_clear()
         self.assertEqual(found, {})
-        self.assertEqual(set(imported), {"media_inbox.plugins"})
+        self.assertEqual(set(imported), {"cinedock.plugins"})
 
 
 class TestEnsureConfig(unittest.TestCase):

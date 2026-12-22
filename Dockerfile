@@ -11,21 +11,21 @@ RUN npm run typecheck && npm run build
 
 FROM python:3.12-slim-bookworm
 ARG PIP_INDEX_URL=https://pypi.org/simple
-LABEL org.opencontainers.image.title="Media Inbox 115" \
+LABEL org.opencontainers.image.title="CineDock" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.description="Telegram and RSS to 115 with Jellyfin deduplication"
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY pyproject.toml constraints.txt README.md LICENSE ./
-COPY media_inbox/ ./media_inbox/
+COPY cinedock/ ./cinedock/
 # 按 constraints.txt 安装已验证的确切版本
 RUN pip install --no-cache-dir --index-url "$PIP_INDEX_URL" -c constraints.txt ".[all]" \
-    && useradd --create-home --uid 10001 media_inbox \
+    && useradd --create-home --uid 10001 cinedock \
     && mkdir -p /app/data/plugins /app/web/dist \
-    && chown -R media_inbox:media_inbox /app/data
+    && chown -R cinedock:cinedock /app/data
 COPY --from=frontend /build/web/dist/ ./web/dist/
-USER media_inbox
-# worker 与 web 两个容器共用：按容器里运行的进程分别检查（见 media_inbox/core/health.py）。NAS 面板只用镜像、不带 compose 的
+USER cinedock
+# worker 与 web 两个容器共用：按容器里运行的进程分别检查（见 cinedock/core/health.py）。NAS 面板只用镜像、不带 compose 的
 # healthcheck 时也有健康状态；compose.yaml 里明确写了各容器的检查对象
-HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=3 CMD ["python", "-m", "media_inbox.core.health"]
-CMD ["python", "-m", "media_inbox.main"]
+HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=3 CMD ["python", "-m", "cinedock.core.health"]
+CMD ["python", "-m", "cinedock.main"]

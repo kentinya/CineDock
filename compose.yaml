@@ -1,7 +1,7 @@
 # 使用当前仓库构建 web 和 worker。
 services:
   worker:
-    image: media-inbox-115:local
+    image: cinedock:local
     pull_policy: never
     build: .
     init: true
@@ -12,11 +12,11 @@ services:
         required: false
     volumes:
       # 数据库、配置、密钥、会话、115 凭证与日志都在这个数据卷里
-      - media-inbox-data:/app/data
+      - data:/app/data
       # 外部扩展（只读）
       - ./deploy/plugins:/app/data/plugins:ro
     healthcheck:
-      test: ["CMD", "python", "-m", "media_inbox.core.health", "worker"]
+      test: ["CMD", "python", "-m", "cinedock.core.health", "worker"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -24,25 +24,25 @@ services:
     stop_grace_period: 120s
 
   web:
-    image: media-inbox-115:local
+    image: cinedock:local
     pull_policy: never
     build: .
     init: true
-    command: ["python", "-m", "media_inbox.web"]
+    command: ["python", "-m", "cinedock.web"]
     restart: unless-stopped
     env_file:
       - path: .env
         required: false
     environment:
-      MEDIA_INBOX_WEB_HOST: 0.0.0.0
-      MEDIA_INBOX_WEB_PORT: "28080"
+      CINEDOCK_WEB_HOST: 0.0.0.0
+      CINEDOCK_WEB_PORT: "28080"
     volumes:
-      - media-inbox-data:/app/data
+      - data:/app/data
       - ./deploy/plugins:/app/data/plugins:ro
     ports:
       - "127.0.0.1:28080:28080"
     healthcheck:
-      test: ["CMD", "python", "-m", "media_inbox.core.health", "web"]
+      test: ["CMD", "python", "-m", "cinedock.core.health", "web"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -50,6 +50,6 @@ services:
     stop_grace_period: 120s
 
 volumes:
-  media-inbox-data:
-    name: ${MEDIA_INBOX_DATA_VOLUME:-${COMPOSE_PROJECT_NAME}_media-inbox-data}
-    external: ${MEDIA_INBOX_EXTERNAL_VOLUME:-false}
+  data:
+    name: ${CINEDOCK_DATA_VOLUME:-${COMPOSE_PROJECT_NAME}_data}
+    external: ${CINEDOCK_EXTERNAL_VOLUME:-false}

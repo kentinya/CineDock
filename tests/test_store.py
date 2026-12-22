@@ -11,12 +11,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from media_inbox.core import works
-from media_inbox.core.contracts import ParsedResource, PipelineContext, RawMessage, TaskState
-from media_inbox.core.registry import discover
-from media_inbox.core.store.health import HEARTBEAT_INTERVAL
-from media_inbox.core.store import DEDUP_EPISODE, DEDUP_MESSAGE, DEDUP_SHARE, Store, _dump_ctx, _load_ctx
-from media_inbox.providers.storage.selection import _select_video_items
+from cinedock.core import works
+from cinedock.core.contracts import ParsedResource, PipelineContext, RawMessage, TaskState
+from cinedock.core.registry import discover
+from cinedock.core.store.health import HEARTBEAT_INTERVAL
+from cinedock.core.store import DEDUP_EPISODE, DEDUP_MESSAGE, DEDUP_SHARE, Store, _dump_ctx, _load_ctx
+from cinedock.providers.storage.selection import _select_video_items
 
 from tests.fakes import PipelineCase, message
 
@@ -133,7 +133,7 @@ class TestSnapshotAndStore(PipelineCase):
         self.assertIsNone(self.store.source_watermark("@other"))
 
     def test_schema_version_is_recorded(self):
-        from media_inbox.core.store import SCHEMA_VERSION
+        from cinedock.core.store import SCHEMA_VERSION
         self.assertEqual(self.store._conn.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
 
     def test_newer_database_is_refused(self):
@@ -255,7 +255,7 @@ class TestStoreThreading(unittest.TestCase):
     def test_plugin_state_from_organize_thread_does_not_race_event_loop(self):
         # 整理在线程里读写扩展状态；事件循环同时执行同一条语句曾报 API misuse 或读到对方的结果
         with tempfile.TemporaryDirectory() as tmp:
-            store = Store(Path(tmp) / 'media_inbox.db')
+            store = Store(Path(tmp) / 'cinedock.db')
             try:
                 for i in range(50):
                     store.state_set('organizer', f'file:{i}', {'rank': i})
@@ -292,7 +292,7 @@ class TestStoreThreading(unittest.TestCase):
         """所有仓储模块里用到共享连接或缓存的方法都持锁；不持锁的只能是私有辅助方法，且只在持锁的方法里调用。"""
         import ast
         import pathlib
-        import media_inbox.core.store as store_module
+        import cinedock.core.store as store_module
         shared = ('self._conn', 'self._config_cache', 'self._read_cache', 'self._heartbeats')
         # 构造时还没有其他线程
         constructors = {'__init__', '_migrate', '_init_pragmas'}
@@ -447,7 +447,7 @@ class TestHousekeeping(unittest.TestCase):
         self.addCleanup(self.store.close)
 
     def test_unchanged_heartbeats_are_written_at_most_every_interval(self):
-        clock = "media_inbox.core.store.health.time.time"
+        clock = "cinedock.core.store.health.time.time"
 
         def beat(at, **payload):
             with patch(clock, return_value=at):
@@ -522,7 +522,7 @@ class TestWorkIdentity(unittest.TestCase):
 
     def test_old_episode_keys_are_migrated_with_work_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "media_inbox.db"
+            path = Path(tmp) / "cinedock.db"
             store = Store(path)
             ctx = PipelineContext(RawMessage("@b", "1", "x"))
             ctx.parsed = ParsedResource(is_media=True, title="幕府将军", year=1980, media_type="tv", season=1,
@@ -544,7 +544,7 @@ class TestWorkIdentity(unittest.TestCase):
                 self.assertEqual(keys, ["dryrun:5:没有任务的剧|||S00|E02", "p115:1:幕府将军|1980|tv:1001|S01|E01"])
                 claims = [r[0] for r in store._conn.execute("SELECT resource_key FROM resource_claims")]
                 self.assertEqual(claims, ["p115:1:episode:幕府将军|S01|E02"])
-                from media_inbox.core.store import SCHEMA_VERSION
+                from cinedock.core.store import SCHEMA_VERSION
                 self.assertEqual(store._conn.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
                 self.assertTrue(store.saved_share("abc", "1", "p115"))
                 self.assertEqual(store.stored_episode_pairs(works.identity("幕府将军", 2024, 126308), "1", "p115"), [])
@@ -652,7 +652,7 @@ class TestRetention(unittest.TestCase):
         """保存失败时意图仍要保留，下一次保存才能把它写进 Outbox。"""
         ctx = message()
         ctx.ns("deliveries")["0:notify:saved:console:0"] = {"kind": "notify", "event": "saved", "target": "console"}
-        with patch("media_inbox.core.store.tasks.json.dumps", side_effect=RuntimeError("boom")):
+        with patch("cinedock.core.store.tasks.json.dumps", side_effect=RuntimeError("boom")):
             with self.assertRaises(RuntimeError):
                 self.store.save_task(ctx)
         self.store.save_task(ctx)
@@ -682,7 +682,7 @@ class TestRetention(unittest.TestCase):
     def test_saving_a_task_serializes_the_snapshot_once(self):
         ctx = message()
         ctx.ns("deliveries").update({str(i): {"kind": "notify", "event": "saved", "target": "console"} for i in range(5)})
-        with patch("media_inbox.core.store.tasks.json.dumps", wraps=json.dumps) as dumps:
+        with patch("cinedock.core.store.tasks.json.dumps", wraps=json.dumps) as dumps:
             self.store.save_task(ctx)
         self.assertEqual(dumps.call_count, 1)
 

@@ -5,11 +5,11 @@ import asyncio
 import types
 import unittest
 
-from media_inbox.core.contracts import ParsedResource, PipelineContext, RawMessage
-from media_inbox.core.parse_rules import parse_ed2k
-from media_inbox.providers.parser import RegexParser
-from media_inbox.providers.source import _extract_urls
-from media_inbox.providers.storage.selection import describe_ed2k
+from cinedock.core.contracts import ParsedResource, PipelineContext, RawMessage
+from cinedock.core.parse_rules import parse_ed2k
+from cinedock.providers.parser import RegexParser
+from cinedock.providers.source import _extract_urls
+from cinedock.providers.storage.selection import describe_ed2k
 
 DOULUO = ("ed2k://|file|斗罗大陆Ⅱ绝世唐门.2023.S01E177.WEB-DL.2160p.SDR.HEVC.EAC3.mkv|1412118844|"
           "5cb8d06865e9eec6fec50acf81818cde|/")

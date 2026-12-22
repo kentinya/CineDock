@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import unittest
 
-from media_inbox.core import release
-from media_inbox.core.validation import validate_resource
-from media_inbox.providers.parser import LLMParser
+from cinedock.core import release
+from cinedock.core.validation import validate_resource
+from cinedock.providers.parser import LLMParser
 
 from tests.fakes import FakeAI, SHARE, media, message
 

@@ -172,7 +172,7 @@ export const CHOICE_LABELS: Record<string, string> = {
   'zh-CN': '简体中文', 'zh-TW': '繁體中文', 'en-US': 'English',
 };
 
-/** 来源识别规则的字段（见 media_inbox/core/parse_rules.py）。 */
+/** 来源识别规则的字段（见 cinedock/core/parse_rules.py）。 */
 export const PARSE_RULE_FIELDS = ['title', 'year', 'season', 'episodes', 'resolution', 'size'] as const;
 export type ParseRuleField = typeof PARSE_RULE_FIELDS[number];
 export const PARSE_RULE_LABELS: Record<ParseRuleField, string> = {

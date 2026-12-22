@@ -5,12 +5,12 @@ import json
 import unittest
 from unittest.mock import patch
 
-from media_inbox.core import secret_store, tmdb
-from media_inbox.core.contracts import TaskState
-from media_inbox.core.parse_rules import parse_115_url, regex_fields
-from media_inbox.core.validation import validate_resource
-from media_inbox.plugins.tmdb_enrich import TmdbEnrich
-from media_inbox.providers.parser import LLMParser, RegexParser
+from cinedock.core import secret_store, tmdb
+from cinedock.core.contracts import TaskState
+from cinedock.core.parse_rules import parse_115_url, regex_fields
+from cinedock.core.validation import validate_resource
+from cinedock.plugins.tmdb_enrich import TmdbEnrich
+from cinedock.providers.parser import LLMParser, RegexParser
 
 from tests.fakes import FakeAI, ServiceCase, ingest, media, message
 

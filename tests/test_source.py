@@ -13,12 +13,12 @@ from unittest.mock import patch
 
 from telethon.errors import InvalidBufferError
 
-from media_inbox.core import runtime, secret_store, telegram
-from media_inbox.core.contracts import TaskState
-from media_inbox.core.registry import Registry
-from media_inbox.providers.decision import DefaultDecision
-from media_inbox.providers.parser import RegexParser
-from media_inbox.providers.source import TelegramUserbotSource
+from cinedock.core import runtime, secret_store, telegram
+from cinedock.core.contracts import TaskState
+from cinedock.core.registry import Registry
+from cinedock.providers.decision import DefaultDecision
+from cinedock.providers.parser import RegexParser
+from cinedock.providers.source import TelegramUserbotSource
 
 from tests.fakes import FakeTelegram, PipelineCase, message, tg_message, ingest
 
@@ -99,7 +99,7 @@ class TestTelegramListen(unittest.IsolatedAsyncioTestCase):
             clients.append(self.FakeClient(authorized=len(clients) > 0))
             return clients[-1]
 
-        with self.fake_telethon(factory), patch("media_inbox.providers.source.RETRY_SECONDS", 0.02), \
+        with self.fake_telethon(factory), patch("cinedock.providers.source.RETRY_SECONDS", 0.02), \
                 secret_store.override(telegram_api_id=None, telegram_api_hash=None) as store:
             source = TelegramUserbotSource()
             listener = asyncio.create_task(source.listen(lambda raw: None))
@@ -108,7 +108,7 @@ class TestTelegramListen(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(clients, [])  # 没有凭证不建会话
             store.update({"telegram_api_id": "1", "telegram_api_hash": "dummy"})  # 填写后不用重启
             await self.wait_for_status(source, "not_logged_in")
-            self.assertIn("media_inbox.login", source.health()["error"])
+            self.assertIn("cinedock.login", source.health()["error"])
             await self.wait_for_status(source, "connected")  # 登录后接上
             listener.cancel()
             await asyncio.gather(listener, return_exceptions=True)
@@ -117,7 +117,7 @@ class TestTelegramListen(unittest.IsolatedAsyncioTestCase):
 
     async def test_bot_session_is_reported_and_never_listened(self):
         client = self.FakeClient(bot=True)
-        with self.fake_telethon(lambda *args, **kwargs: client), patch("media_inbox.providers.source.RETRY_SECONDS", 0.02), \
+        with self.fake_telethon(lambda *args, **kwargs: client), patch("cinedock.providers.source.RETRY_SECONDS", 0.02), \
                 secret_store.override(telegram_api_id="1", telegram_api_hash="dummy"):
             source = TelegramUserbotSource()
             listener = asyncio.create_task(source.listen(lambda raw: None))
@@ -137,7 +137,7 @@ class TestTelegramListen(unittest.IsolatedAsyncioTestCase):
                 raise ConnectionError("network down")
 
         client = self.FakeClient(on_connect=flaky)
-        with self.fake_telethon(lambda *args, **kwargs: client), patch("media_inbox.providers.source.RETRY_SECONDS", 0.02), \
+        with self.fake_telethon(lambda *args, **kwargs: client), patch("cinedock.providers.source.RETRY_SECONDS", 0.02), \
                 secret_store.override(telegram_api_id="1", telegram_api_hash="dummy"):
             source = TelegramUserbotSource()
             listener = asyncio.create_task(source.listen(lambda raw: None))
@@ -194,7 +194,7 @@ class TestTelegramListen(unittest.IsolatedAsyncioTestCase):
 
         async def emit(raw):
             emitted.append(raw)
-        with self.fake_telethon(factory), patch("media_inbox.core.telegram.RECONNECT_SEC", 0.3), \
+        with self.fake_telethon(factory), patch("cinedock.core.telegram.RECONNECT_SEC", 0.3), \
                 secret_store.override(telegram_api_id="1", telegram_api_hash="dummy"):
             source = TelegramUserbotSource()
             source.configure(["@bot"])
@@ -224,8 +224,8 @@ class TestTelegramListen(unittest.IsolatedAsyncioTestCase):
             clients.append(self.FakeClient())
             return clients[-1]
 
-        with self.fake_telethon(factory), patch("media_inbox.core.telegram.RECONNECT_SEC", 30), \
-                patch("media_inbox.core.telegram.SETTINGS_POLL_SEC", 0.005), \
+        with self.fake_telethon(factory), patch("cinedock.core.telegram.RECONNECT_SEC", 30), \
+                patch("cinedock.core.telegram.SETTINGS_POLL_SEC", 0.005), \
                 secret_store.override(telegram_api_id="1", telegram_api_hash="dummy") as store:
             source = TelegramUserbotSource()
             listener = asyncio.create_task(source.listen(lambda raw: None))
@@ -268,8 +268,8 @@ class TestTelegramListen(unittest.IsolatedAsyncioTestCase):
         def factory(*args, **kwargs):
             return self.FakeClient(on_connect=connect)
 
-        with self.fake_telethon(factory), patch("media_inbox.core.telegram.CONNECT_TIMEOUT", 0.05), \
-                patch("media_inbox.providers.source.RETRY_SECONDS", 0.05), \
+        with self.fake_telethon(factory), patch("cinedock.core.telegram.CONNECT_TIMEOUT", 0.05), \
+                patch("cinedock.providers.source.RETRY_SECONDS", 0.05), \
                 secret_store.override(telegram_api_id="1", telegram_api_hash="dummy"):
             source = TelegramUserbotSource()
             listener = asyncio.create_task(source.listen(lambda raw: None))
@@ -294,8 +294,8 @@ class TestTelegramListen(unittest.IsolatedAsyncioTestCase):
                 raise ApiIdInvalidError(request=None)
 
         with self.fake_telethon(lambda *args, **kwargs: self.FakeClient(on_connect=connect)), \
-                patch("media_inbox.providers.source.RETRY_SECONDS", 0.1), \
-                patch("media_inbox.core.telegram.SETTINGS_POLL_SEC", 0.005), \
+                patch("cinedock.providers.source.RETRY_SECONDS", 0.1), \
+                patch("cinedock.core.telegram.SETTINGS_POLL_SEC", 0.005), \
                 secret_store.override(telegram_api_id="1", telegram_api_hash="wrong") as store:
             source = TelegramUserbotSource()
             listener = asyncio.create_task(source.listen(lambda raw: None))
@@ -319,15 +319,15 @@ class TestTelegramListen(unittest.IsolatedAsyncioTestCase):
             clients.append(self.FakeClient(authorized=not clients))
             return clients[-1]
 
-        with self.fake_telethon(factory), patch("media_inbox.core.telegram.RECONNECT_SEC", 0.01), \
-                patch("media_inbox.providers.source.RETRY_SECONDS", 0.02), \
+        with self.fake_telethon(factory), patch("cinedock.core.telegram.RECONNECT_SEC", 0.01), \
+                patch("cinedock.providers.source.RETRY_SECONDS", 0.02), \
                 secret_store.override(telegram_api_id="1", telegram_api_hash="dummy"):
             source = TelegramUserbotSource()
             listener = asyncio.create_task(source.listen(lambda raw: None))
             await self.until(lambda: clients and clients[0].gone is not None)
             clients[0].drop(AuthKeyUnregisteredError(request=None))
             health = await self.wait_for_status(source, "not_logged_in")
-            self.assertIn("media_inbox.login", health["error"])
+            self.assertIn("cinedock.login", health["error"])
             await self.until(lambda: len(clients) >= 3)  # 照常定时再查
             self.assertFalse(listener.done())
             listener.cancel()
@@ -352,7 +352,7 @@ class TestTelegramListen(unittest.IsolatedAsyncioTestCase):
                 raise RuntimeError("database is locked")
             return None
 
-        with self.fake_telethon(factory), patch("media_inbox.core.telegram.RECONNECT_SEC", 0.01), \
+        with self.fake_telethon(factory), patch("cinedock.core.telegram.RECONNECT_SEC", 0.01), \
                 secret_store.override(telegram_api_id="1", telegram_api_hash="dummy"):
             source = TelegramUserbotSource()
             source.configure(["@bot"])
@@ -418,7 +418,7 @@ class TestTelegramListen(unittest.IsolatedAsyncioTestCase):
                 attempts += 1
                 return ShieldedFailClient(fail=attempts == 1)
 
-            with self.fake_telethon(factory), patch("media_inbox.providers.source.RETRY_SECONDS", 0.01), \
+            with self.fake_telethon(factory), patch("cinedock.providers.source.RETRY_SECONDS", 0.01), \
                     secret_store.override(telegram_api_id="1", telegram_api_hash="dummy"):
                 source = TelegramUserbotSource()
                 listener = asyncio.create_task(source.listen(lambda raw: None))
@@ -455,7 +455,7 @@ class TestTelegramListen(unittest.IsolatedAsyncioTestCase):
                 raise asyncio.IncompleteReadError(b"", 8)
 
             transient_event.get_chat = fail_transient
-            with self.assertLogs("media_inbox.source", "WARNING") as logs:
+            with self.assertLogs("cinedock.source", "WARNING") as logs:
                 await client.handler(transient_event)
             self.assertTrue(any("补取消息来源失败" in msg for msg in logs.output))
             self.assertEqual(emitted, [])
@@ -529,7 +529,7 @@ class TestSourceBackfillAndAlerts(PipelineCase):
         async def emit(raw):
             emitted.append(raw.source)
 
-        with self.assertLogs("media_inbox.source", "WARNING"):
+        with self.assertLogs("cinedock.source", "WARNING"):
             self.assertEqual(await source.backfill(emit), 2)
         self.assertEqual(emitted, ["@Bot", "@Bot"])
 
@@ -569,7 +569,7 @@ class TestSourceBackfillAndAlerts(PipelineCase):
         self.assertEqual(cards, [live.task_id])
 
     async def test_source_loop_sends_one_backfill_summary(self):
-        from media_inbox.main import _source_loop
+        from cinedock.main import _source_loop
 
         class Backfilling:
             name = "fake"
@@ -588,7 +588,7 @@ class TestSourceBackfillAndAlerts(PipelineCase):
         registry.add_provider("source", Backfilling())
         pipeline = self.pipeline({"save_dirs": {"默认": "1"}, "defaults": {"save_to": "默认"},
                                   "providers": {"source": "fake", "notify": ["console"]}}, registry)
-        with self.assertLogs("media_inbox", "INFO") as logs:
+        with self.assertLogs("cinedock", "INFO") as logs:
             loop = asyncio.create_task(_source_loop(pipeline, None, poll_interval=0.05))
             await asyncio.sleep(0.3)
             loop.cancel()
@@ -603,7 +603,7 @@ class TestSourceBackfillAndAlerts(PipelineCase):
         self.assertEqual(await source.backfill(lambda raw: None), 0)
 
     async def test_source_loop_alerts_after_prolonged_disconnect(self):
-        from media_inbox.main import _source_loop
+        from cinedock.main import _source_loop
 
         class Disconnected:
             name = "flaky"
@@ -627,7 +627,7 @@ class TestSourceBackfillAndAlerts(PipelineCase):
 
 
     async def test_outage_is_timed_from_the_disconnect_and_reported_on_recovery(self):
-        from media_inbox.main import _source_loop
+        from cinedock.main import _source_loop
 
         class Recovering:
             name = "flaky"

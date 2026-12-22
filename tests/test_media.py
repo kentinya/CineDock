@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import unittest
 
-from media_inbox.core.media import (cn_number, episode_list, episode_of, format_episodes, resolution_label,
+from cinedock.core.media import (cn_number, episode_list, episode_of, format_episodes, resolution_label,
                                resolution_name, resolution_rank, season_of)
 
 

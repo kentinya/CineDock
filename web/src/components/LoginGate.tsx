@@ -25,7 +25,7 @@ function GateShell({ subtitle, children }: { subtitle: string; children: ReactNo
       <main className="relative w-full max-w-[380px]">
         <div className="flex flex-col items-center text-center">
           <BrandMark className="size-12 rounded-lg" />
-          <h1 className="mt-4 text-2xl font-bold tracking-tight">Media Inbox 115</h1>
+          <h1 className="mt-4 text-2xl font-bold tracking-tight">CineDock <span className="text-base font-medium text-muted-foreground">影坞</span></h1>
           <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>
         </div>
         {children}

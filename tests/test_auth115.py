@@ -18,13 +18,13 @@ from urllib.error import HTTPError
 from p115client import check_response as sdk_check_response
 from urllib3_future.exceptions import ConnectTimeoutError, MaxRetryError, NewConnectionError, ReadTimeoutError
 
-from media_inbox.core import filelock, runtime
-from media_inbox.core.contracts import StorageBusy
-from media_inbox.providers.storage import auth115
-from media_inbox.providers.storage.auth115 import errors
-from media_inbox.providers.storage.auth115 import qr as qr_mod
-from media_inbox.providers.storage.auth115.writes import MkdirUnresolved, WriteRejected, WriteTargetMissing
-from media_inbox.providers.storage.settings import P115_DEFAULTS
+from cinedock.core import filelock, runtime
+from cinedock.core.contracts import StorageBusy
+from cinedock.providers.storage import auth115
+from cinedock.providers.storage.auth115 import errors
+from cinedock.providers.storage.auth115 import qr as qr_mod
+from cinedock.providers.storage.auth115.writes import MkdirUnresolved, WriteRejected, WriteTargetMissing
+from cinedock.providers.storage.settings import P115_DEFAULTS
 
 HTTP_401 = HTTPError("https://webapi.115.com/files", 401, "Unauthorized", {}, None)
 
@@ -161,7 +161,7 @@ class TestCredentialStore(unittest.TestCase):
 
     def test_env_cookie_is_not_read_at_runtime(self):
         # 115 凭证只在凭证文件里（管理台录入），不读环境变量
-        with patch.dict(os.environ, {"MEDIA_INBOX_115_COOKIES": "UID=9;CID=8"}):
+        with patch.dict(os.environ, {"CINEDOCK_115_COOKIES": "UID=9;CID=8"}):
             store = auth115.CredentialStore(self.cred)
             self.assertFalse(store.has_cookie)
 
@@ -233,7 +233,7 @@ class TestCredentialStore(unittest.TestCase):
 
     def test_990009_is_risk_control_only_when_it_says_too_frequent(self):
         self.assertTrue(errors.risk_reason({"errno": 990009, "error": "操作过于频繁，请稍后再试"}))
-        self.assertEqual(errors.risk_reason({'state': False, 'errno': 990009, 'code': 990009, 'error': '删除[.media-inbox-other]操作尚未执行完成，请稍后再试！'}), "")
+        self.assertEqual(errors.risk_reason({'state': False, 'errno': 990009, 'code': 990009, 'error': '删除[.cinedock-other]操作尚未执行完成，请稍后再试！'}), "")
         self.assertTrue(errors.risk_reason({"code": 429, "message": ""}))
 
     def test_risk_control_is_detected_only_from_structured_signals(self):
@@ -274,7 +274,7 @@ class TestCredentialStore(unittest.TestCase):
         """115 还在执行上一个操作时推迟了这次写请求：抛 StorageBusy 稍后重试，不当令牌失效改走 cookie 再发一次。"""
         cookie, open_client = install_fake_p115(self.store)
         self.store.save_tokens("a", "r", 100195125)
-        open_client.fs_delete_open = lambda payload: {'state': False, 'errno': 990009, 'code': 990009, 'error': '删除[.media-inbox-other]操作尚未执行完成，请稍后再试！'}
+        open_client.fs_delete_open = lambda payload: {'state': False, 'errno': 990009, 'code': 990009, 'error': '删除[.cinedock-other]操作尚未执行完成，请稍后再试！'}
         with self.assertRaises(StorageBusy) as caught:
             self.store.delete([5])
         self.assertIn("还在执行上一个操作", str(caught.exception))
@@ -282,7 +282,7 @@ class TestCredentialStore(unittest.TestCase):
         self.assertEqual(cookie.deletes, [])
         self.assertIsNone(self.store.cooldown())
         self.store.clear_oauth()  # 只有 cookie 时一样
-        cookie.fs_delete = lambda payload: {'state': False, 'errno': 990009, 'code': 990009, 'error': '删除[.media-inbox-other]操作尚未执行完成，请稍后再试！'}
+        cookie.fs_delete = lambda payload: {'state': False, 'errno': 990009, 'code': 990009, 'error': '删除[.cinedock-other]操作尚未执行完成，请稍后再试！'}
         with self.assertRaises(StorageBusy):
             self.store.delete([5])
 
@@ -437,7 +437,7 @@ class TestCredentialStore(unittest.TestCase):
         self.assertIsNone(auth115.CredentialStore().path)  # 没指定文件时只在内存里，不读本机的真实凭证
         self.assertEqual(self.store.status()["traffic"]["share_qps"], 1.0)
         with runtime.scope({"p115": {"share_qps": 0.5, "risk_cooldown_sec": 60}}), \
-                patch("media_inbox.providers.storage.auth115.rate.time.sleep") as sleep:
+                patch("cinedock.providers.storage.auth115.rate.time.sleep") as sleep:
             self.assertEqual(self.store.status()["traffic"]["share_qps"], 0.5)
             self.assertEqual(errors.risk_cooldown_sec(), 60)
             self.store._wait_for_request("share")  # 限流器按新的速率工作：两次请求至少间隔 2 秒
@@ -568,7 +568,7 @@ class TestCredentialStore(unittest.TestCase):
         self.assertEqual(self.store.sync_cooldown(None), (now + 600, "另一个进程触发"))
 
     def test_clearing_the_data_dir_restores_in_memory_credential_store(self):
-        from media_inbox.core import paths
+        from cinedock.core import paths
         previous = paths.configured_data_dir()
         self.addCleanup(paths.use_data_dir, previous)
         with tempfile.TemporaryDirectory() as tmp:
@@ -825,7 +825,7 @@ class TestCredentialStoreFailures(unittest.TestCase):
 
     def test_rate_gate_rechecks_the_cooldown_after_waiting_in_line(self):
         """排队等待期间别的请求触发了风控：醒来后不再发出。"""
-        with patch("media_inbox.providers.storage.auth115.rate.time.sleep",
+        with patch("cinedock.providers.storage.auth115.rate.time.sleep",
                    side_effect=lambda seconds: self.store._enter_cooldown("排队期间触发风控")):
             self.store._wait_for_request("share")  # 第一个不用等
             with self.assertRaises(StorageBusy):
@@ -860,7 +860,7 @@ class TestCredentialStoreFailures(unittest.TestCase):
 
     def no_rate_wait(self):
         """限流器不真的等（风控冷却照常检查）。"""
-        sleep = patch("media_inbox.providers.storage.auth115.rate.time.sleep")
+        sleep = patch("cinedock.providers.storage.auth115.rate.time.sleep")
         sleep.start()
         self.addCleanup(sleep.stop)
 
@@ -1198,7 +1198,7 @@ class TestRequestTimeouts(unittest.TestCase):
         fake_mod = types.ModuleType("p115client")
         fake_mod.P115Client = FakeCookie
         fake_mod.P115OpenClient = FakeOpen
-        from media_inbox.providers.storage.auth115 import qr
+        from cinedock.providers.storage.auth115 import qr
 
         class _Store:
             app_id = 1001
@@ -1260,7 +1260,7 @@ class TestQrErrorRedaction(unittest.IsolatedAsyncioTestCase):
 
             # 经过路由 _call 包成 HTTP 502 detail 后仍不得泄露
             from fastapi import HTTPException
-            from media_inbox.providers.storage import p115_routes
+            from cinedock.providers.storage import p115_routes
 
             with self.assertRaises(HTTPException) as http_caught:
                 await p115_routes._call(qr_mod._oauth_confirm, object(), "u1", {"app_id": 1},

@@ -7,13 +7,13 @@ import unittest
 import time
 from unittest.mock import patch
 
-from media_inbox.core.config import normalize_config
-from media_inbox.providers.storage.auth115 import is_auth_failure
-from media_inbox.core.contracts import MAX_AUTO_RETRIES, ParsedResource, StorageBusy, TaskState
-from media_inbox.core.registry import Registry
-from media_inbox.core.supervise import Tolerance
-from media_inbox.core.worker import Worker
-from media_inbox.providers.storage.p115 import P115Storage
+from cinedock.core.config import normalize_config
+from cinedock.providers.storage.auth115 import is_auth_failure
+from cinedock.core.contracts import MAX_AUTO_RETRIES, ParsedResource, StorageBusy, TaskState
+from cinedock.core.registry import Registry
+from cinedock.core.supervise import Tolerance
+from cinedock.core.worker import Worker
+from cinedock.providers.storage.p115 import P115Storage
 
 from tests.fakes import PipelineCase, message
 
@@ -81,7 +81,7 @@ class TestWorkerBackoffAndAuthPause(PipelineCase):
 
     async def test_auto_retry_backoff_lasts_minutes_not_seconds(self):
         """115 或网络抖动常持续几十秒到几分钟：退避要覆盖这个量级，不能十几秒内就用完重试次数。"""
-        from media_inbox.core.worker import RETRY_BACKOFF_SEC, retry_delay
+        from cinedock.core.worker import RETRY_BACKOFF_SEC, retry_delay
         self.assertEqual(len(RETRY_BACKOFF_SEC), MAX_AUTO_RETRIES)
         total = 0
         for count in range(1, MAX_AUTO_RETRIES + 1):
@@ -202,7 +202,7 @@ class TestSupervision(PipelineCase):
             worker._stop.set()
 
         worker._next_auth_check = 0.0
-        with patch.object(worker, "check_auth", check_auth), patch("media_inbox.core.worker.MONITOR_INTERVAL", 0.01):
+        with patch.object(worker, "check_auth", check_auth), patch("cinedock.core.worker.MONITOR_INTERVAL", 0.01):
             await asyncio.wait_for(worker._monitor(), timeout=3)
         self.assertEqual(len(calls), 3)  # 前两次出错后继续，没有把整个进程带走
 
@@ -212,7 +212,7 @@ class TestSupervision(PipelineCase):
         async def check_auth():
             raise RuntimeError("一直失败")
 
-        with patch.object(worker, "check_auth", check_auth), patch("media_inbox.core.worker.MONITOR_INTERVAL", 0.001):
+        with patch.object(worker, "check_auth", check_auth), patch("cinedock.core.worker.MONITOR_INTERVAL", 0.001):
             with self.assertRaisesRegex(RuntimeError, "一直失败"):
                 await asyncio.wait_for(worker._monitor(), timeout=3)
 
@@ -225,8 +225,8 @@ class TestSupervision(PipelineCase):
             await release.wait()
 
         worker._next_auth_check = 0.0
-        with patch.object(worker, "check_auth", slow_check_auth), patch("media_inbox.core.worker.MONITOR_INTERVAL", 0.01), \
-                patch("media_inbox.core.worker.PULSE_INTERVAL", 0.01), \
+        with patch.object(worker, "check_auth", slow_check_auth), patch("cinedock.core.worker.MONITOR_INTERVAL", 0.01), \
+                patch("cinedock.core.worker.PULSE_INTERVAL", 0.01), \
                 patch.object(worker.store, "heartbeat", wraps=worker.store.heartbeat) as heartbeat:
             tasks = [asyncio.create_task(worker._monitor()), asyncio.create_task(worker._pulse())]
             try:
@@ -249,8 +249,8 @@ class TestSupervision(PipelineCase):
             await release.wait()
 
         worker._next_auth_check = 0.0
-        with patch.object(worker, "check_auth", slow_check_auth), patch("media_inbox.core.worker.MONITOR_INTERVAL", 0.01), \
-                patch("media_inbox.core.worker.PULSE_INTERVAL", 0.01):
+        with patch.object(worker, "check_auth", slow_check_auth), patch("cinedock.core.worker.MONITOR_INTERVAL", 0.01), \
+                patch("cinedock.core.worker.PULSE_INTERVAL", 0.01):
             tasks = [asyncio.create_task(worker._monitor()), asyncio.create_task(worker._pulse())]
             try:
                 await asyncio.sleep(0.1)
@@ -299,7 +299,7 @@ class TestStorageBusy(PipelineCase):
         self.assertEqual(self.store.delivery_counts(), {})
 
     async def test_risk_cooldown_pauses_storage_until_it_ends(self):
-        from media_inbox.providers.storage import auth115
+        from cinedock.providers.storage import auth115
         credentials = auth115.CredentialStore()
         worker = self.worker_for(credentials)
         credentials._enter_cooldown("操作太频繁")
@@ -313,7 +313,7 @@ class TestStorageBusy(PipelineCase):
 
 
     async def test_cooldown_survives_a_restart(self):
-        from media_inbox.providers.storage import auth115
+        from cinedock.providers.storage import auth115
         before = auth115.CredentialStore()
         before._enter_cooldown("操作太频繁")
         self.worker_for(before).check_cooldown()
@@ -332,7 +332,7 @@ class TestStorageBusy(PipelineCase):
     async def test_stale_cooldown_alert_is_cleared_on_start(self):
         # 上次冷却期间重启、冷却没有存下来：告警一直显示生效中，下次真的触发风控也不会再提醒
         self.store.raise_alert(P115Storage.cooldown_alert_key, "115 触发风控，转存暂停到 20:19", ["console"])
-        from media_inbox.providers.storage import auth115
+        from cinedock.providers.storage import auth115
         self.worker_for(auth115.CredentialStore()).check_cooldown()
         self.assertEqual(self.store.active_alerts(), [])
         recovered = [json.loads(r[0])["text"] for r in self.store._conn.execute(
@@ -443,7 +443,7 @@ class TestMonitorWatchdog(PipelineCase):
         registry = Registry()
         registry.add_provider("storage", HangingAuth())
         worker = Worker(self.pipeline(registry=registry), self.store)
-        with patch("media_inbox.core.worker.MONITOR_STEP_TIMEOUT_SEC", 0.05):
+        with patch("cinedock.core.worker.MONITOR_STEP_TIMEOUT_SEC", 0.05):
             with self.assertRaises(asyncio.TimeoutError):
                 await worker.check_auth()
 
@@ -457,7 +457,7 @@ class TestMonitorWatchdog(PipelineCase):
         registry = Registry()
         registry.add_provider("storage", HangingDir())
         worker = Worker(self.pipeline(registry=registry), self.store)
-        with patch("media_inbox.core.worker.MONITOR_STEP_TIMEOUT_SEC", 0.05):
+        with patch("cinedock.core.worker.MONITOR_STEP_TIMEOUT_SEC", 0.05):
             await worker.record_dir_paths()  # 不抛出
         self.assertGreater(worker._next_dir_paths, time.time())
         self.assertEqual(worker.pipeline.dir_paths(), {})
