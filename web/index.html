@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <script>
+      // 首屏防主题闪烁：在 React/next-themes 挂载前，按 storageKey=reelay-theme 的已存偏好
+      // 同步给 <html> 加 dark class（与 src/index.tsx 的 ThemeProvider 配置一致，默认深色）。
+      (function () {
+        try {
+          var t = localStorage.getItem('reelay-theme');
+          var dark = !t || t === 'dark' ||
+            (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var root = document.documentElement;
+          root.classList.toggle('dark', dark);
+          root.style.colorScheme = dark ? 'dark' : 'light';
+          root.dataset.glass = localStorage.getItem('reelay.glass') === 'off' ? 'off' : 'on';
+        } catch (e) { /* 禁用存储时交给 next-themes 与默认样式 */ }
+      })();
+    </script>
+    <title>Reelay · 胶片检片台</title>
+    <meta name="description" content="Telegram 资源识别、115 转存与媒体库整理" />
+    <!-- 浏览器地址栏 / 状态栏颜色；选了与系统不同的主题时由 ThemeColor 同步 -->
+    <meta name="theme-color" content="#f5f2eb" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0e0f11" media="(prefers-color-scheme: dark)" />
+    <!-- 添加到主屏幕：独立窗口打开，不带浏览器地址栏 -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Reelay" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./src/index.tsx"></script>
+  </body>
+</html>

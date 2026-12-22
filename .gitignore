@@ -17,3 +17,10 @@ logs/
 config.yaml
 config.local.*
 secrets.*
+
+*.egg-info/
+build/
+dist/
+.ruff_cache/
+.idea/
+.vscode/
