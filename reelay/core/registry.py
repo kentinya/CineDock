@@ -119,16 +119,9 @@ class Registry:
         return found
 
     def capability(self, capability: str, config: dict | None = None) -> Callable[..., Any] | None:
-        """已启用扩展在 ``provides``（能力名 → 方法名）里声明的能力，如失败解释、缺集报告、控制 Bot 按钮。"""
+        """已启用扩展在 ``provides``（能力名 → 方法名）里声明的能力，如分享预读和库存查询。"""
         found = self.capabilities(capability, config)
         return found[0] if found else None
-
-    def action(self, name: str, action: str) -> Callable[[dict], Any] | None:
-        """扩展在 ``ui_actions`` 里声明的动作（供管理台调用的普通方法）；未声明的方法一律取不到。"""
-        for obj in self.instances():
-            if self.extension_name(obj) == name and action in getattr(obj, "ui_actions", ()):
-                return getattr(obj, action)
-        return None
 
     def validate_config(self, cfg: dict) -> None:
         try:
@@ -151,16 +144,6 @@ class Registry:
             if hasattr(obj, 'validate_config') and self.is_enabled(obj, cfg):
                 obj.validate_config(cfg)
         # 插件被删除后留下的 plugins.<名> 不影响运行，启动日志里提示（见 unclaimed_sections）
-        # 声明了 requires_storage 的扩展（如媒体库整理要网盘接口 library）只能配合提供这些方法的存储使用
-        storages = {rule.get("storage", cfg["defaults"]["storage"]) for rule in [cfg["defaults"], *cfg["sources"]]}
-        for obj in objects:
-            if not self.is_enabled(obj, cfg):
-                continue
-            for name in storages:
-                missing = self.missing_storage(obj, self.get_provider("storage", name))
-                if missing:
-                    raise ValueError(f"{getattr(obj, 'ui_label', self.extension_name(obj))}需要存储提供 {missing}，"
-                                     f"{name} 没有；请关闭这个插件或换一种转存方式")
 
     def _validate_save_dirs(self, cfg: dict) -> None:
         """目录 ID 的格式因存储而异（115 是十进制 CID，别的网盘可以是字符串 ID）：由存储 Provider 的
@@ -191,12 +174,6 @@ class Registry:
                 except ValueError as exc:
                     raise ValueError(f"save_dirs「{alias}」的目录 ID 无效：{exc}") from None
 
-    @staticmethod
-    def missing_storage(extension: Any, storage: Any) -> str | None:
-        """扩展要求、而这个存储 Provider 没有提供的方法（requires_storage）；都提供时为 None。"""
-        missing = [method for method in getattr(extension, "requires_storage", ()) if not hasattr(storage, method)]
-        return "、".join(missing) or None
-
     def plugin_names(self) -> set[str]:
         """所有扩展（含能力槽的实现）的名称，即 plugins 下允许出现的键。"""
         names = {self.extension_name(obj) for groups in (self.hooks, self.listeners)
@@ -223,10 +200,6 @@ class Registry:
                 'fields': [{**f, 'path': f"{prefix}.{f['path']}"} for f in getattr(obj, 'ui_fields', [])],
                 'config_section': prefix,
                 'config_type': getattr(obj, 'ui_config_type', None),
-                # 不能配合使用的存储 Provider（缺少扩展要求的方法），管理台据此提示
-                'unsupported_storage': [storage for storage, provider in self.providers.get('storage', {}).items()
-                                        if self.missing_storage(obj, provider)],
-                'actions': list(getattr(obj, 'ui_actions', ())),
             }
         return {
             'providers': {kind: [describe(obj, 'provider', kind) for obj in entries.values()]

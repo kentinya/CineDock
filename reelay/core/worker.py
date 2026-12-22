@@ -3,16 +3,16 @@
 监听回调只做消息级去重和落库，AI 与网盘请求都在 Worker 中执行，避免外部服务变慢时阻塞 Telegram 更新接收。
 失败任务保留 ``retry_from``，手动或自动重试回到正确阶段。
 
-- 识别与转存/整理各走一条队列、各有 ``concurrency`` 个并发：停机后补拉的几百条消息排队识别时，已批准的转存不用排在后面；
+- 识别与转存各走一条队列、各有 ``concurrency`` 个并发：停机后补拉的几百条消息排队识别时，已批准的转存不用排在后面；
 - 自动重试写入 ``not_before``，到期后才会被领取，退避期间不占用并发槽；主进程重启也不会提前领取；
 - 每个阶段一次执行有时长上限（``STAGE_TIMEOUT_SEC``）：超时按异常处理、从所在阶段重试——转存已发出的按检查点
   只核验、不重发，整理按文件实际位置续跑；超时后仍停不下来（同步调用卡死）的任务写进心跳，健康检查据此判为不健康；
-- 存储凭证失效或缺失时暂停转存/整理的领取（识别照常），只告警一次；凭证恢复后自动继续并发送恢复通知。
+- 存储凭证失效或缺失时暂停转存的领取（识别照常），只告警一次；凭证恢复后自动继续并发送恢复通知。
   任务不会因鉴权失效耗尽重试次数；
-- 存储触发风控冷却时同样暂停转存/整理，冷却结束自动继续；冷却期间被拒的请求没有发出，任务回到原阶段等待。
+- 存储触发风控冷却时同样暂停转存，冷却结束自动继续；冷却期间被拒的请求没有发出，任务回到原阶段等待。
   冷却记录在数据库里（见 ``core/cooldown.py``），启动时先同步再开始领取，重启不会在冷却期内发出请求；
 - 存储 Provider 的 ``task_interval(cfg)`` 大于 0 时（如 115 的 ``p115.task_interval_sec``），相邻两个任务开始
-  转存/整理至少隔这么多秒（所有并发共用一个间隔，改了立即生效），拉开同一批任务集中发出的请求；间隔没到的任务
+  转存至少隔这么多秒（所有并发共用一个间隔，改了立即生效），拉开同一批任务集中发出的请求；间隔没到的任务
   留在原阶段不入队、不占并发槽。识别不受影响；自动只读核验也算一个任务（核验通过会接着整理）；
 - 转存请求已发出、暂存目录还没到齐而转为待人工的任务，后台按退避间隔自动只读核验（见 ``recheck_transfers``）：
   网盘在后台落地文件有时要十几分钟，到齐后自动入库，并释放它占着的集，排在后面的任务随之继续；
@@ -87,13 +87,13 @@ class Worker:
         self.pipeline = pipeline
         self.store = store
         self.concurrency = max(1, concurrency)
-        # 识别一条队列，转存与整理一条队列（见模块说明）
+        # 识别一条队列，转存一条队列（见模块说明）
         self._queues: dict[str, asyncio.Queue[tuple[str, TaskState]]] = {
             "parse": asyncio.Queue(), "storage": asyncio.Queue()}
         self._seen_inflight: set[str] = set()
         self._running: dict[str, tuple[float, TaskState]] = {}  # 正在执行的任务 → (开始时间, 阶段)
         self._stop = asyncio.Event()
-        # 转存/整理暂停的原因：auth（网盘凭证失效）、cooldown（网盘风控冷却）；只有 _monitor 与鉴权失败会修改。
+        # 转存暂停的原因：auth（网盘凭证失效）、cooldown（网盘风控冷却）；只有 _monitor 与鉴权失败会修改。
         self._paused: dict[str, str] = {}
         self._paused_storage: dict[str, str] = {}  # kind → 触发暂停的存储名（多存储混用时恢复与探活对齐同一存储）
         self._cooldown_checked = False  # 启动后是否检查过冷却（第一次检查时清掉上次留下的告警）
@@ -105,12 +105,12 @@ class Worker:
         self._next_recheck = 0.0
         # 监控循环最近一次推进完一轮的 monotonic 时刻；None 表示尚未开始。只在内存里，不放进心跳时间戳。
         self._monitor_at: float | None = None
-        self._last_start: float | None = None  # 上一个任务开始转存/整理的时刻（monotonic），供任务间隔使用
+        self._last_start: float | None = None  # 上一个任务开始转存的时刻（monotonic），供任务间隔使用
         self._periodic_tasks: dict[int, tuple[asyncio.Task, float, bool]] = {}  # key → (task, started_monotonic, warned)
 
     @property
     def storage_paused(self) -> str | None:
-        """转存与整理暂停时的原因（多个原因用分号连接）；没有暂停时为 None。"""
+        """转存暂停时的原因（多个原因用分号连接）；没有暂停时为 None。"""
         return "；".join(self._paused.values()) or None
 
     async def run(self, *, drain: bool = False) -> None:
@@ -221,7 +221,7 @@ class Worker:
         except Exception as exc:
             log.warning("任务执行异常 %s: %s", task_id, exc)
             # 从异常发生的阶段重试：转存已核验落库后才出错的回到 stored（不重发转存），其余回到领取时的阶段。
-            # _organize 在通知或落库前已将 state 置为 DONE / NEED_MANUAL，所以同时检查 storage.phase。
+            # 核验后提交回执前已将 state 置为 DONE，所以同时检查 storage.phase。
             # 直接覆盖而不是 setdefault：早先某次失败留下的旧 retry_from 会让任务退回更早的阶段。
             stored = (ctx.state in (TaskState.STORED, TaskState.ORGANIZING)
                       or ctx.meta.get("storage", {}).get("phase") == "stored")
@@ -280,7 +280,7 @@ class Worker:
         storage_name = self._storage_name(fresh)
         if retry_from in STORAGE_STATES and self._is_auth_failure(error, storage_name):
             # 鉴权失效不是任务本身的问题：回到原阶段等待恢复，不消耗重试次数。
-            self.pause_storage(f"{self._storage_label(storage_name)} 返回鉴权失败（需要重新登录），转存与整理已暂停；"
+            self.pause_storage(f"{self._storage_label(storage_name)} 返回鉴权失败（需要重新登录），转存已暂停；"
                                f"请{self._relogin_hint(storage_name)}，恢复后自动继续",
                                storage_name=storage_name)
             # 按暂停期间的间隔再探活：刚失败就立刻探活，探活与写接口看的凭证稍有不一致时会反复暂停又恢复
@@ -293,7 +293,7 @@ class Worker:
         result = self.store.schedule_retry(
             task_id, retry_from, max_retries=MAX_AUTO_RETRIES, delay_for=retry_delay, error=error)
         if result is None:
-            # 原子事务时任务已不是 FAILED：可能刚被 Web/MCP 人工重试或处理，不能再盲增计数/改状态。
+            # 原子事务时任务已不是 FAILED：可能刚被 Web 人工重试或处理，不能再盲增计数/改状态。
             return
         count, scheduled = result
         if scheduled:
@@ -305,7 +305,7 @@ class Worker:
     # 任务间隔
     # ------------------------------------------------------------------ #
     def _task_interval(self) -> float:
-        """相邻两个任务开始转存/整理至少间隔的秒数（存储 Provider 的 task_interval）；每次现读配置，改了立即生效。"""
+        """相邻两个任务开始转存至少间隔的秒数（存储 Provider 的 task_interval）；每次现读配置，改了立即生效。"""
         method = getattr(self._storage(), "task_interval", None)
         if method is None:
             return 0.0
@@ -315,7 +315,7 @@ class Worker:
             return 0.0
 
     def spacing_wait(self, now: float | None = None) -> float:
-        """距离下一个任务可以开始转存/整理还要等几秒；0 表示现在就可以。"""
+        """距离下一个任务可以开始转存还要等几秒；0 表示现在就可以。"""
         interval = self._task_interval()
         if interval <= 0 or self._last_start is None:
             return 0.0
@@ -626,7 +626,7 @@ class Worker:
 
     def pause_storage(self, reason: str, kind: str = "auth", *, storage_name: str | None = None) -> None:
         if kind not in self._paused:
-            log.warning("暂停转存/整理：%s", reason)
+            log.warning("暂停转存：%s", reason)
         self._paused[kind] = reason
         if storage_name:
             self._paused_storage[kind] = storage_name
@@ -638,13 +638,13 @@ class Worker:
         name = self._paused_storage.pop(kind, None)
         label = self._storage_label(name)
         if self._paused.pop(kind, None):
-            log.info("%s，继续转存/整理", f"{label} 凭证已恢复" if kind == "auth" else f"{label} 风控冷却结束")
-        text = (f"{label} 凭证已恢复，转存与整理继续执行"
-                if kind == "auth" else f"{label} 风控冷却结束，转存与整理继续执行")
+            log.info("%s，继续转存", f"{label} 凭证已恢复" if kind == "auth" else f"{label} 风控冷却结束")
+        text = (f"{label} 凭证已恢复，转存继续执行"
+                if kind == "auth" else f"{label} 风控冷却结束，转存继续执行")
         self.store.clear_alert(self._alert_key(kind, name), text, self.pipeline.notify_targets())
 
     def check_cooldown(self) -> None:
-        """存储风控冷却期间暂停转存与整理（请求本来也会被拒），结束后自动继续。
+        """存储风控冷却期间暂停转存（请求本来也会被拒），结束后自动继续。
 
         冷却记录在数据库里（见 core/cooldown.py）：先采用库里的（主进程重启前或 Web 进程触发的），再把本进程新触发的
         写回去。启动时已经没有冷却，就清掉上次留下的告警，否则它一直显示生效中，下次真的触发风控也不会再提醒。
@@ -658,7 +658,7 @@ class Worker:
         cooling = cooldown.push(services, storage)
         if cooling:
             until, reason = cooling
-            self.pause_storage(f"{self._storage_label()} 触发风控（{reason[:60]}），转存与整理暂停到 "
+            self.pause_storage(f"{self._storage_label()} 触发风控（{reason[:60]}），转存暂停到 "
                                f"{time.strftime('%H:%M', time.localtime(until))}，之后自动继续", kind="cooldown")
         elif starting or "cooldown" in self._paused:
             self.resume_storage("cooldown")

@@ -1,9 +1,8 @@
 /** 系统配置里的服务与运行参数：AI 与 TMDB、Telegram、115 请求限速、运行与安全。 */
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import { Bot, CircleAlert, CircleCheck, Film, Gauge, Info, Loader2, PlugZap, RefreshCw, Send, ServerCog, ShieldCheck, Sparkles } from 'lucide-react';
+import { CircleAlert, CircleCheck, Film, Gauge, Info, Loader2, PlugZap, RefreshCw, Send, ServerCog, ShieldCheck, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { aiApi, type ILlmEfforts, type ILlmTest } from '@/api/ai';
-import { appUrl } from '@/api/request';
 import { Field } from '@/components/app/Field';
 import { Notice } from '@/components/app/Notice';
 import { Panel, PanelColumns } from '@/components/app/Panel';
@@ -226,7 +225,7 @@ export function ServicesTab({ config, saved, setField, secrets, onSecrets, pendi
   const newKey = pendingSecrets.llm_api_key ?? '';
   return (
     <div className="grid gap-5 xl:grid-cols-2 xl:items-start">
-      <Panel icon={Sparkles} title="AI 服务" description="OpenAI 兼容接口，用于识别消息、转人工前的方案、审批建议与对话式控制 Bot。" bodyClassName="p-4 sm:p-5">
+      <Panel icon={Sparkles} title="AI 服务" description="OpenAI 兼容接口，用于识别媒体名称、年份和季集。" bodyClassName="p-4 sm:p-5">
         <div className="space-y-4">
           <SecretField name="llm_api_key" secrets={secrets} onSaved={onSecrets} placeholder="sk-…"
             hint="未设置时识别改用规则，并且每条都转给你确认。" />
@@ -248,7 +247,7 @@ export function ServicesTab({ config, saved, setField, secrets, onSecrets, pendi
         </div>
       </Panel>
 
-      <Panel icon={Film} title="TMDB" description="识别后补全规范片名、类型与海报；追剧订阅找剧与缺集追更也会用到。" bodyClassName="p-4 sm:p-5">
+      <Panel icon={Film} title="TMDB" description="识别后补全规范片名、类型与海报。" bodyClassName="p-4 sm:p-5">
         <div className="space-y-4">
           <SecretField name="tmdb_api_key" secrets={secrets} onSaved={onSecrets}
             hint="v3 API Key 或 v4 Read Access Token（eyJ 开头）均可；未设置时沿用 AI 识别的片名。" />
@@ -278,7 +277,7 @@ export function TelegramTab({ config, setField, secrets, onSecrets }: { config: 
   return (
     <div className="space-y-5">
       <Notice tone="info" icon={Info}>
-        Telegram 账号、控制 Bot 与机主 ID {RESTART_HINT}首次使用个人账号监听时，还要在终端运行一次
+        Telegram 账号 {RESTART_HINT}首次使用个人账号监听时，还要在终端运行一次
         <code className="mx-1 rounded bg-muted px-1 font-mono text-xs">python -m reelay.login</code>登录。国内网络连不上 Telegram 时，先在「网络代理」里设置代理。
       </Notice>
       <div className="grid gap-5 xl:grid-cols-2 xl:items-start">
@@ -294,16 +293,6 @@ export function TelegramTab({ config, setField, secrets, onSecrets }: { config: 
               <NumberField label="断开多久告警" unit="秒" min={10} max={86400} value={telegram.alert_after_sec}
                 onChange={v => setField('telegram', 'alert_after_sec', v)} />
             </div>
-          </div>
-        </Panel>
-        <Panel icon={Bot} title="控制 Bot" description="推送确认卡片与通知，并用一句话查询与操作；只服务机主本人。" bodyClassName="p-4 sm:p-5">
-          <div className="space-y-4">
-            <SecretField name="control_bot_token" secrets={secrets} onSaved={onSecrets} placeholder="123456:ABC…"
-              hint="向 @BotFather 创建 Bot 后获得。" />
-            <Field label="机主 Telegram ID" hint="你自己的数字 ID，给 @userinfobot 发消息可得；留空不启用控制 Bot。">
-              <Input className="bg-card tabular-nums" inputMode="numeric" value={text(telegram.owner_id)}
-                onChange={e => setField('telegram', 'owner_id', e.target.value.trim())} />
-            </Field>
           </div>
         </Panel>
       </div>
@@ -326,14 +315,12 @@ export function P115LimitsPanel({ config, setField }: { config: Obj; setField: S
         <NumberField label="风控后暂停" unit="秒" min={60} max={86400} value={p115.risk_cooldown_sec}
           onChange={v => setField('p115', 'risk_cooldown_sec', v)} />
         <NumberField label="任务间隔" unit="秒" min={0} max={3600} value={p115.task_interval_sec}
-          hint="相邻两个任务开始转存至少隔几秒，避免一批任务连续入库时请求扎堆；0 不限制。"
+          hint="相邻两个任务开始转存至少隔几秒，避免一批任务连续转存时请求扎堆；0 不限制。"
           onChange={v => setField('p115', 'task_interval_sec', v)} />
       </div>
     </Panel>
   );
 }
-
-const CODE = 'rounded bg-muted px-1 py-0.5 font-mono text-[11px] break-all';
 
 export function SystemTab({ config, setField, secrets, onSecrets }: { config: Obj; setField: SetField } & SecretProps) {
   const runtime = obj(config.runtime);
@@ -344,6 +331,8 @@ export function SystemTab({ config, setField, secrets, onSecrets }: { config: Ob
           <PasswordField secrets={secrets} onSaved={onSecrets} />
         </Panel>
 
+      </>}
+      right={<>
         <Panel icon={ServerCog} title="运行参数" description={RESTART_HINT} bodyClassName="p-4 sm:p-5">
           <div className="grid gap-4 sm:grid-cols-2">
             <NumberField label="同时转存的任务数" min={1} max={20} value={runtime.concurrency}
@@ -352,26 +341,11 @@ export function SystemTab({ config, setField, secrets, onSecrets }: { config: Ob
               <Select value={text(runtime.log_level)} onValueChange={v => setField('runtime', 'log_level', v)} options={LOG_LEVELS} />
             </Field>
             <NumberField label="已忽略、已拒绝任务保留天数" min={0} max={3650} value={runtime.task_retention_days}
-              hint="默认 180 天；填 0 一直保留，否则 30–3650 天。到期删除后查不到轨迹，也不再计入来源统计；已入库、失败和待人工处理的任务不受影响。" onChange={v => setField('runtime', 'task_retention_days', v)} />
+              hint="默认 180 天；填 0 一直保留，否则 30–3650 天。到期删除后查不到轨迹；已转存、失败和待人工处理的任务不受影响。" onChange={v => setField('runtime', 'task_retention_days', v)} />
           </div>
           <p className="mt-4 text-xs leading-5 text-muted-foreground">
             数据库、配置、密钥、会话、115 凭证与日志都固定放在 data/ 目录（Docker 为数据卷 /app/data），备份时整体复制即可。
           </p>
-        </Panel>
-      </>}
-      right={<>
-        <Panel icon={Bot} title="Agent 接入（MCP）" description="外部 Agent（如 Claude Code）凭访问令牌经管理台的 /mcp 查询和操作 Reelay。"
-          bodyClassName="p-4 sm:p-5">
-          <div className="space-y-4">
-            <SecretField name="mcp_token" secrets={secrets} onSaved={onSecrets} generate placeholder="至少 24 个字符"
-              hint="可以查询，也可以批准、忽略、重试与订阅；批准和重试会发起真实的 115 转存。" />
-            <SecretField name="mcp_readonly_token" secrets={secrets} onSaved={onSecrets} generate placeholder="至少 24 个字符"
-              hint="只能查询，看不到写操作工具。" />
-            <p className="text-xs leading-5 text-muted-foreground">
-              地址 <code className={CODE}>{window.location.origin}{appUrl('mcp')}</code>，请求头 <code className={CODE}>Authorization: Bearer 令牌</code>。令牌保存后读不回原值，生成后先复制再保存；两个都没设置时
-              /mcp 不可用。与 Reelay 同机时也可以用 stdio 方式（reelay-mcp），见 README。
-            </p>
-          </div>
         </Panel>
       </>}
     />

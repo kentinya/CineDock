@@ -16,7 +16,6 @@ from telethon.errors import InvalidBufferError
 from reelay.core import runtime, secret_store, telegram
 from reelay.core.contracts import TaskState
 from reelay.core.registry import Registry
-from reelay.plugins.episode_tracker import EpisodeTracker
 from reelay.providers.decision import DefaultDecision
 from reelay.providers.parser import RegexParser
 from reelay.providers.source import TelegramUserbotSource
@@ -555,11 +554,9 @@ class TestSourceBackfillAndAlerts(PipelineCase):
         self.assertEqual(emitted, [str(i) for i in range(411, 416)])
 
     async def test_backfilled_tasks_skip_per_task_approval_cards(self):
-        from reelay.providers.decision import SubscriptionDecision
         registry = Registry()
         registry.add_provider("parser", RegexParser())
         registry.add_provider("decision", DefaultDecision())
-        registry.add_provider("decision", SubscriptionDecision())  # 默认决策
         pipeline = self.pipeline({"save_dirs": {"默认": "1"}, "providers": {"source": "telegram", "notify": ["console"]},
                                   "defaults": {"save_to": "默认", "parser": "regex"}}, registry)
         live, old = message(msg_id="1"), message(msg_id="2")
@@ -591,17 +588,12 @@ class TestSourceBackfillAndAlerts(PipelineCase):
         registry.add_provider("source", Backfilling())
         pipeline = self.pipeline({"save_dirs": {"默认": "1"}, "defaults": {"save_to": "默认"},
                                   "providers": {"source": "fake", "notify": ["console"]}}, registry)
-        pipeline.hold_daily(900)
-        self.assertFalse(pipeline.sources_ready)
-        loop = asyncio.create_task(_source_loop(pipeline, None, poll_interval=0.05))
-        await asyncio.sleep(0.3)
-        loop.cancel()
-        await asyncio.gather(loop, return_exceptions=True)
-        notices = [json.loads(r[0])["text"] for r in self.store._conn.execute(
-            "SELECT snapshot FROM outbox WHERE kind='notice' AND event='notice'")]
-        self.assertEqual(len(notices), 1)
-        self.assertIn("37 条消息", notices[0])
-        self.assertTrue(pipeline.sources_ready)
+        with self.assertLogs("reelay", "INFO") as logs:
+            loop = asyncio.create_task(_source_loop(pipeline, None, poll_interval=0.05))
+            await asyncio.sleep(0.3)
+            loop.cancel()
+            await asyncio.gather(loop, return_exceptions=True)
+        self.assertEqual(sum("补拉 37 条消息" in line for line in logs.output), 1)
 
     async def test_first_listen_does_not_import_history(self):
         source = TelegramUserbotSource()
@@ -670,44 +662,3 @@ class TestSourceBackfillAndAlerts(PipelineCase):
         recovered = [json.loads(r[0])["text"] for r in self.store._conn.execute(
             "SELECT snapshot FROM outbox WHERE kind='notice' AND event='recovered'")]
         self.assertEqual(recovered, ["✅ 消息源 flaky 已恢复连接，断开了约 1 小时"])
-
-class TestDailyWaitsForStartupBackfill(PipelineCase):
-    CFG = {"save_dirs": {"默认": "1"}, "defaults": {"save_to": "默认"}, "schedule": {"daily_hour": 0}}
-
-    def daily_summary(self):
-        row = self.store._conn.execute("SELECT snapshot FROM outbox WHERE event='on_daily'").fetchone()
-        return json.loads(row[0])["meta"]["system"]["summary"]
-
-    async def test_daily_report_waits_until_backfilled_messages_are_parsed(self):
-        registry = Registry()
-        registry.add_listener(EpisodeTracker())
-        pipeline = self.pipeline(self.CFG, registry)
-        now = time.time()
-        pipeline.hold_daily(900, now=now)
-        self.assertFalse(await pipeline.emit_daily(now=now + 1))  # 消息源还在补拉
-        pipeline.sources_ready = True
-        ctx = await pipeline.accept(message())
-        self.assertFalse(await pipeline.emit_daily(now=now + 2))  # 补拉的消息还没解析
-        self.store.set_state(ctx.task_id, TaskState.PENDING_APPROVAL, expected=TaskState.RECEIVED)
-        self.assertTrue(await pipeline.emit_daily(now=now + 3))
-        self.assertEqual(self.daily_summary()["received"], 1)
-
-    async def test_daily_report_is_not_held_forever_when_source_never_connects(self):
-        registry = Registry()
-        registry.add_listener(EpisodeTracker())
-        pipeline = self.pipeline(self.CFG, registry)
-        now = time.time()
-        pipeline.hold_daily(900, now=now)
-        self.assertFalse(await pipeline.emit_daily(now=now + 60))
-        self.assertTrue(await pipeline.emit_daily(now=now + 901))
-
-    async def test_daily_report_is_not_held_without_startup_hold(self):
-        registry = Registry()
-        registry.add_listener(EpisodeTracker())
-        pipeline = self.pipeline(self.CFG, registry)
-        await pipeline.accept(message())
-        self.assertTrue(await pipeline.emit_daily())
-
-
-if __name__ == "__main__":
-    unittest.main()

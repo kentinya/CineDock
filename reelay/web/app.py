@@ -1,4 +1,4 @@
-"""组装管理服务：服务层、各资源的路由、访问守卫、统一的错误响应、实时推送、/mcp 与前端静态文件。"""
+"""组装管理服务：服务层、各资源的路由、访问守卫、统一的错误响应、实时推送 与前端静态文件。"""
 from __future__ import annotations
 
 import asyncio
@@ -6,7 +6,7 @@ import copy
 import logging
 import os
 import sys
-from contextlib import asynccontextmanager, nullcontext, suppress
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -16,12 +16,12 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .. import __version__
-from ..core import health, logsetup, paths, upgrade
+from ..core import health, logsetup, paths
 from ..core.bootstrap import open_service
 from ..core.config import load_env
 from ..core.contracts import StorageBusy
 from ..core.service import ConflictError, NotFoundError
-from . import ai, auth, config, follow, library, sources, storage, system, tasks
+from . import ai, auth, config, sources, storage, system, tasks
 from .realtime import EventBus, close_all_streams
 
 log = logging.getLogger("reelay.web")
@@ -83,8 +83,8 @@ def mount_provider_routes(app: FastAPI, registry, service) -> None:
     """挂载存储 Provider 自带的管理台接口：Provider 声明 ``web_router(service) -> APIRouter | None`` 即可，
     管理服务不必认识具体的网盘（115 的登录与扫码接口就是这样挂上的）。守卫中间件只拦截 /api/*，
     因此所有自定义路由路径都必须以 /api/ 开头，防止意外绕过鉴权与同源校验。"""
-    for name, storage in registry.providers.get("storage", {}).items():
-        factory = getattr(storage, "web_router", None)
+    for name, provider in registry.providers.get("storage", {}).items():
+        factory = getattr(provider, "web_router", None)
         api = factory(service) if factory else None
         if api is None:
             continue
@@ -110,17 +110,12 @@ def create_app(*, data_dir: str | Path | None = None, frontend_dir: str | Path |
     store, pipeline = service.store, service.pipeline
     registry = pipeline.reg
     bus = EventBus(store=store)
-    from ..mcp_server import http_endpoint
-    mcp = http_endpoint(service)
-
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.store, app.state.pipeline, app.state.service, app.state.bus = store, pipeline, service, bus
-        upgrade.settle(store)  # 一键升级后重启：核对版本，记下升级结果
         bus.start()
         try:
-            async with mcp.run() if mcp else nullcontext():
-                yield
+            yield
         finally:
             await bus.stop()
             store.close()
@@ -136,13 +131,9 @@ def create_app(*, data_dir: str | Path | None = None, frontend_dir: str | Path |
     _error_responses(app)
     for api in (auth.router(store, service), system.router(service, store, bus, log_file=data / paths.LOG.name),
                 tasks.router(service), config.router(service, registry),
-                storage.router(service), sources.router(service), follow.router(service),
-                library.router(service), ai.router(service)):
+                storage.router(service), sources.router(service), ai.router(service)):
         app.include_router(api)
     mount_provider_routes(app, registry, service)
-    if mcp:
-        # 不在 /api 下、不走管理台登录：端点自己按 MCP 访问令牌鉴权
-        app.add_route("/mcp", mcp, methods=["GET", "POST", "DELETE"])
     _frontend(app, Path(frontend_dir or paths.PROJECT_ROOT / "web" / "dist").resolve())
     return app
 
@@ -154,21 +145,6 @@ def main() -> None:
         raise RuntimeError('Web 管理服务未安装，请执行 pip install -e ".[web]"') from exc
 
     class Server(uvicorn.Server):
-        restarting = False
-        loop: asyncio.AbstractEventLoop | None = None
-
-        async def startup(self, sockets=None) -> None:
-            self.loop = asyncio.get_running_loop()
-            await super().startup(sockets)
-
-        def restart(self) -> None:
-            """一键升级后（在升级线程里调用）：结束推送流、退出服务，main 随后原地重启。
-            不用发信号：uvicorn 正常退出后会把收到的信号再发给自己，进程来不及重启就结束了。"""
-            self.restarting = True
-            self.should_exit = True
-            if self.loop is not None:
-                self.loop.call_soon_threadsafe(close_all_streams)
-
         def handle_exit(self, sig, frame) -> None:
             """开始停止时先结束 SSE 推送流，否则要等 systemd / Docker 超时强制结束。"""
             super().handle_exit(sig, frame)
@@ -193,18 +169,10 @@ def main() -> None:
         forwarded_allow_ips=os.getenv("REELAY_FORWARDED_ALLOW_IPS") or "127.0.0.1",
         reload=False,
         log_config=_uvicorn_log_config(uvicorn.config.LOGGING_CONFIG),
-        # 兜底：其他长连接（如 MCP 客户端的推送流）最多再等 5 秒，之后由 uvicorn 取消
+        # 兜底：其他长连接最多再等 5 秒，之后由 uvicorn 取消
         timeout_graceful_shutdown=5,
     ))
-    upgrade.restart_hook = server.restart
-    try:
-        with suppress(KeyboardInterrupt):  # 与 uvicorn.run 一致：Ctrl+C 不打印回溯
-            server.run()
-    finally:
-        upgrade.restart_hook = None
-    if server.restarting:
-        log.info("管理服务原地重启以加载新版本")
-        logging.shutdown()
-        os.execv(sys.executable, sys.orig_argv)  # 同样的解释器与参数（python -m reelay.web / reelay-web）
+    with suppress(KeyboardInterrupt):
+        server.run()
     if not server.started:
         raise SystemExit(3)  # 与 uvicorn.run 一致：启动失败时非零退出，systemd 据此重启

@@ -15,8 +15,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from reelay.control.bot import ControlBot
-from reelay.core import paths, secret_store, subscriptions, tmdb
+from reelay.core import paths, secret_store, tmdb
 from reelay.core.config import normalize_config
 from reelay.core.contracts import ParsedResource, PipelineContext, RawMessage, TaskState
 from reelay.core.pipeline import Pipeline
@@ -86,14 +85,6 @@ def done_task(store, msg_id, *, title, media_type="tv", resolution="1080p", epis
     return ctx
 
 
-def bot_for(service) -> ControlBot:
-    """不连 Telegram 的控制 Bot：只用来调用它的按钮与命令处理。"""
-    bot = ControlBot.__new__(ControlBot)
-    bot.service, bot._correcting, bot._card_lock = service, {}, asyncio.Lock()
-    return bot
-
-
-
 async def ingest(pipeline, ctx: PipelineContext) -> None:
     """接收并立即识别：等同于 Worker 领取 RECEIVED 后执行识别，测试里省掉队列。"""
     accepted = await pipeline.accept(ctx)
@@ -143,9 +134,7 @@ class _Isolated:
         env = patch.dict(os.environ, {}, clear=True)
         env.start()
         self.addCleanup(env.stop)
-        for patcher in (patch("reelay.core.ai.RETRY_DELAY", 0), patch.object(tmdb, "details", return_value={}),
-                        patch("reelay.plugins.update_check.releases.fetch_latest", side_effect=OSError("offline")),
-                        patch("reelay.plugins.telegraph_links._get_json", side_effect=OSError("offline"))):
+        for patcher in (patch("reelay.core.ai.RETRY_DELAY", 0), patch.object(tmdb, "details", return_value={})):
             patcher.start()
             self.addCleanup(patcher.stop)
         temp = tempfile.TemporaryDirectory()
@@ -170,7 +159,6 @@ class ServiceCase(_Isolated, unittest.IsolatedAsyncioTestCase):
     """完整的内置注册目录、管线与管理服务；LLM 解析器换成 FakeAI，配置同时写进文件（管理端会按文件重载）。"""
 
     CFG = {"save_dirs": {"剧集": "2", "默认": "3", "动漫": "4", "电影": "5"}, "defaults": {"save_to": "默认"}}
-    SUBSCRIPTIONS: list[dict] = []  # 用例开始前已有的订阅（用户数据在数据库里，不在配置里）
 
     def setUp(self):
         self.root = self.isolate()
@@ -183,12 +171,6 @@ class ServiceCase(_Isolated, unittest.IsolatedAsyncioTestCase):
         self.config_path = self.root / "config.yaml"
         self.service = ManagementService(self.store, self.pl, config_path=str(self.config_path))
         self.configure(self.CFG)
-        for item in self.SUBSCRIPTIONS:
-            self.subscribe(item)
-
-    def subscribe(self, item: dict) -> dict:
-        entry = subscriptions.normalize(item)
-        return self.store.add_subscription(subscriptions.key(entry), entry)
 
     def configure(self, cfg: dict) -> None:
         self.config_path.write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")

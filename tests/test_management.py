@@ -106,16 +106,6 @@ class TestManagementService(unittest.TestCase):
         self.assertEqual(detail["context"]["parsed"]["title"], "修正剧名")
         self.assertEqual(detail["context"]["parsed"]["episodes"], [1, 2])
 
-    def test_reorganize_need_manual_only(self):
-        ctx = self._task(
-            TaskState.NEED_MANUAL,
-            landed=[{"id": "one", "name": "S01E01.mp4"}],
-        )
-        asyncio.run(self.service.requeue_organize(ctx.task_id, save_dir_alias="剧集"))
-        restored = self.store.get_task(ctx.task_id)
-        self.assertEqual(restored.state, TaskState.QUEUED)
-        self.assertEqual(restored.save_dir_alias, "剧集")
-        self.assertEqual(restored.ns("task")["action"], "organize_only")
 
     def test_config_save_rejects_stale_revisions(self):
         from reelay.core.config import config_revision
@@ -127,20 +117,6 @@ class TestManagementService(unittest.TestCase):
             asyncio.run(self.service.save_config({**current, "save_dirs": {"默认": "456"}},
                                          expected_revision=config_revision(current)))
         self.assertEqual(self.service.get_config()["save_dirs"]["默认"], "123")
-
-    def test_organize_preview_respects_filename_episode(self):
-        # 「工具 → 整理预览」调用媒体库整理插件的动作 preview_plan
-        from reelay.core import runtime
-        preview = self.service.pipeline.reg.action("organizer", "preview_plan")
-        with runtime.scope(self.service.pipeline.cfg):
-            items = preview({
-                "parsed": {"is_media": True, "media_type": "tv", "title": "测试剧", "year": 2026,
-                           "season": 1, "episodes": [1, 2]},
-                "landed": [{"id": "two", "name": "S01E02.mkv"}, {"id": "one", "name": "S01E01.mp4"}],
-            })["items"]
-        mapping = {item["src_name"]: item["target_name"] for item in items}
-        self.assertEqual(mapping["S01E02.mkv"], "测试剧 - S01E02 - 第 2 集.mkv")
-        self.assertEqual(mapping["S01E01.mp4"], "测试剧 - S01E01 - 第 1 集.mp4")
 
 
 if __name__ == "__main__":

@@ -5,7 +5,6 @@ mixin 之间的方法依赖用继承表达：``_ConfigMixin`` ← ``_DeliveryMix
 """
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -25,6 +24,3 @@ class _PipelineState:
     config_path: Path | None
     config_error: str | None
     _config_stamp: tuple[int, int, int] | None
-    _organize_locks: dict[str, asyncio.Lock]
-    sources_ready: bool
-    _daily_hold_until: float | None

@@ -1,10 +1,9 @@
 import {
-  AlertTriangle, Ban, BellPlus, Check, CircleAlert, FolderTree, Loader2, RefreshCw, RotateCcw, ShieldCheck, Trash2, X,
+AlertTriangle,Check,CircleAlert,FolderTree,Loader2,RefreshCw,RotateCcw,ShieldCheck,Trash2,X
 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { inboxApi, type ISaveDirs } from '@/api/inbox';
-import { subscriptionApi } from '@/api/subscriptions';
+import { configApi } from '@/api/config';
 import { taskApi } from '@/api/tasks';
 import { ErrorState } from '@/components/app/ErrorState';
 import { Field } from '@/components/app/Field';
@@ -12,7 +11,6 @@ import { MediaCover } from '@/components/app/MediaCover';
 import { Select } from '@/components/app/Select';
 import { Sheet } from '@/components/app/Sheet';
 import { StatusBadge, ToneBadge } from '@/components/app/StatusBadge';
-import { ConflictDialog, OrganizeConflict } from '@/components/OrganizeConflict';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -20,14 +18,13 @@ import { Textarea } from '@/components/ui/textarea';
 import { useAsync } from '@/hooks/useAsync';
 import { refreshDashboard } from '@/hooks/useDashboard';
 import { confirmDialog } from '@/lib/confirm';
-import { CONFLICT_DONE, confirmAbandon, type ConflictChoice } from '@/lib/conflict';
+import { confirmAbandon } from '@/lib/conflict';
 import { episodeLabel, fullTime, mediaTypeLabel, relativeTime } from '@/lib/format';
 import { CONFIDENCE_CAP_LABELS, MEDIA_TYPE_LABELS } from '@/lib/status';
-import { announceIgnoredWork, announceSubscription, confirmIgnoreWork } from '@/lib/subscriptions';
 import {
-  ACTION_DONE, ACTION_ENDPOINT, actionBody, allows, buildParsedPatch, isParsedDirty, type PostedAction,
+ACTION_DONE,ACTION_ENDPOINT,actionBody,allows,buildParsedPatch,isParsedDirty,type PostedAction,
 } from '@/lib/taskActions';
-import type { IOrganizeConflict, IParsedResource, ITaskDetail, ITransferPartial, TaskActionName } from '@/lib/types';
+import type { IParsedResource, ITaskDetail, ITransferPartial, TaskActionName } from '@/lib/types';
 import { cn, errorMessage } from '@/lib/utils';
 
 const MEDIA_TYPES = Object.entries(MEDIA_TYPE_LABELS).map(([value, label]) => ({ value, label }));
@@ -54,26 +51,15 @@ interface TaskDetailSheetProps {
   onClose: () => void;
   /** 任务状态被修改后回调，用于刷新列表。 */
   onChanged?: () => void;
-  /** 页面已经有的保存目录（收件箱接口顺带返回）；不传时打开需要选目录的任务再读取。 */
-  saveDirs?: ISaveDirs;
 }
 
 interface TaskMeta {
   confidence?: { score?: number; caps?: string[] };
-  organize?: { plan?: Array<{ target_dir: string; target_name: string }>; error?: string; pending_conflict?: IOrganizeConflict };
-  storage?: { partial?: ITransferPartial };
+  storage?: { landed?: Array<{ id: string; name: string }>; partial?: ITransferPartial };
   task?: { approval_round?: number };
-  external_library?: {
-    movie_in_library?: boolean;
-    upgrade_basis?: string;
-    actual_resolution?: string;
-    actual_file?: string;
-    existing_resolution?: string;
-    unavailable?: boolean;
-  };
 }
 
-export function TaskDetailSheet({ taskId, onClose, onChanged, saveDirs }: TaskDetailSheetProps) {
+export function TaskDetailSheet({ taskId, onClose, onChanged }: TaskDetailSheetProps) {
   const loaded = useAsync(() => (taskId ? taskApi.get(taskId) : Promise.resolve(null)), [taskId], '读取任务详情失败');
   const detail = loaded.stale ? null : loaded.data ?? null;
   const [shown, setShown] = useState<ITaskDetail | null>(null);
@@ -81,7 +67,6 @@ export function TaskDetailSheet({ taskId, onClose, onChanged, saveDirs }: TaskDe
   const [episodesText, setEpisodesText] = useState('');
   const [targetDir, setTargetDir] = useState('');
   const [busy, setBusy] = useState(false);
-  const [choosing, setChoosing] = useState(false);
   const [actionError, setActionError] = useState('');
 
   // 换了任务或保存了修改：表单回到这份详情（渲染时同步，而不是在 effect 里再设一次）
@@ -92,18 +77,18 @@ export function TaskDetailSheet({ taskId, onClose, onChanged, saveDirs }: TaskDe
     setEpisodesText((detail?.context.parsed?.episodes ?? []).join(', '));
     if (switchedTask) {
       setTargetDir('');
-      setChoosing(false);
       setActionError('');
     }
   }
 
   const can = (action: TaskActionName) => allows(detail?.actions, action);
-  const needDirs = can('approve') || can('reorganize');
-  const fetchedDirs = useAsync(
-    () => (needDirs && !saveDirs ? inboxApi.saveDirs() : Promise.resolve(null)),
-    [taskId, needDirs, Boolean(saveDirs)],
-  );
-  const dirs = saveDirs ?? fetchedDirs.data ?? null;
+  const needDirs = can('approve');
+  const fetchedDirs = useAsync(async () => {
+    if (!needDirs) return null;
+    const data = await configApi.get();
+    return { dirs: Object.keys(data.config.save_dirs ?? {}), paths: data.save_dir_paths ?? {} };
+  }, [taskId, needDirs]);
+  const dirs = fetchedDirs.data;
 
   const parsed = detail?.context.parsed;
   const isMovie = draft.media_type === 'movie';
@@ -134,14 +119,14 @@ export function TaskDetailSheet({ taskId, onClose, onChanged, saveDirs }: TaskDe
     }).then((ok) => { if (ok) onClose(); });
   };
 
-  const run = async (action: PostedAction, conflictChoice?: ConflictChoice) => {
+  const run = async (action: PostedAction) => {
     if (!detail) return;
     setBusy(true);
     setActionError('');
     let savedFirst = false;
     try {
       let current = detail;
-      if (dirty && can('correct') && (action === 'approve' || action === 'reorganize' || action === 'resolve_conflict')) {
+      if (dirty && can('correct') && action === 'approve') {
         const next = await taskApi.correct(detail.task_id, patchPayload());
         current = next;
         loaded.mutate(() => next);
@@ -149,78 +134,19 @@ export function TaskDetailSheet({ taskId, onClose, onChanged, saveDirs }: TaskDe
         void refreshDashboard();
         onChanged?.();
       }
-      const extMeta = (current.context.meta?.external_library ?? {}) as NonNullable<TaskMeta['external_library']>;
       const taskMeta = (current.context.meta?.task ?? {}) as NonNullable<TaskMeta['task']>;
-      const isMismatchReconfirm = Boolean(extMeta.movie_in_library && extMeta.upgrade_basis === 'mismatch_reconfirm');
-      const isUnavailableReconfirm = Boolean(extMeta.unavailable);
       await taskApi.act(
         detail.task_id,
         ACTION_ENDPOINT[action],
         actionBody(action, {
           dir: targetDir,
-          conflict: conflictChoice,
-          ...(action === 'approve' && isMismatchReconfirm
-            ? { confirmMismatch: true, approvalRound: taskMeta.approval_round ?? 0 }
-            : action === 'approve' && isUnavailableReconfirm
-              ? { confirmUnavailable: true, approvalRound: taskMeta.approval_round ?? 0 }
-              : action === 'approve' && (taskMeta.approval_round ?? 0) > 0
-                ? { approvalRound: taskMeta.approval_round }
-                : {}),
+          approvalRound: taskMeta.approval_round,
         }),
       );
-      finish(
-        conflictChoice
-          ? CONFLICT_DONE[conflictChoice]
-          : action === 'approve'
-            ? `已加入转存队列「${parsed?.title ?? '资源'}」`
-            : ACTION_DONE[action],
-      );
+      finish(ACTION_DONE[action]);
     } catch (err) {
       const base = errorMessage(err, '操作失败');
       const msg = savedFirst ? `识别修改已保存，但操作失败：${base}` : base;
-      setActionError(msg);
-      toast.error(msg);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const subscribe = async () => {
-    if (!detail) return;
-    setBusy(true);
-    setActionError('');
-    try {
-      const { subscription, pending } = await subscriptionApi.addFromTask(detail.task_id);
-      announceSubscription(subscription, pending, () => {
-        onChanged?.();
-        loaded.reload();
-      });
-      void refreshDashboard();
-      onChanged?.();
-      loaded.reload();
-    } catch (err) {
-      const msg = errorMessage(err, '订阅失败');
-      setActionError(msg);
-      toast.error(msg);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const ignoreWork = async () => {
-    if (!detail) return;
-    if (!(await confirmIgnoreWork(parsed?.title))) return;
-    setBusy(true);
-    setActionError('');
-    try {
-      const { work, rejected } = await subscriptionApi.ignoreWorkFromTask(detail.task_id);
-      announceIgnoredWork(work, rejected, detail.task_id);
-      void refreshDashboard();
-      onChanged?.();
-      if (rejected.includes(detail.task_id)) onClose();
-      else loaded.reload();
-    } catch (err) {
-      const msg = errorMessage(err, '设置不再接收失败');
       setActionError(msg);
       toast.error(msg);
     } finally {
@@ -250,15 +176,10 @@ export function TaskDetailSheet({ taskId, onClose, onChanged, saveDirs }: TaskDe
   const backdrop = parsed?.raw_fields?.backdrop_path as string | undefined;
   const tmdbid = parsed?.raw_fields?.tmdbid as number | undefined;
   const meta = (detail?.context.meta ?? {}) as TaskMeta;
-  const plan = meta.organize?.plan ?? [];
-  const organizeError = meta.organize?.error;
   const partial = meta.storage?.partial;
-  const conflict = can('resolve_conflict') ? meta.organize?.pending_conflict : undefined;
-  const reorganize = () => (conflict ? setChoosing(true) : void run('reorganize'));
 
   // 底部按钮明确主次：每个状态只突出一个主推荐操作
   const primaryAction = can('approve') ? 'approve'
-    : (conflict || can('reorganize')) ? 'reorganize'
       : can('accept_partial') ? 'accept_partial'
         : can('reconcile') ? 'reconcile'
           : can('retry') ? 'retry'
@@ -316,28 +237,6 @@ export function TaskDetailSheet({ taskId, onClose, onChanged, saveDirs }: TaskDe
               <Trash2 />放弃并删除
             </Button>
           ) : null}
-          {can('reorganize') || conflict ? (
-            <Button variant={primaryAction === 'reorganize' ? 'default' : 'outline'} size="sm" disabled={busy} onClick={reorganize}>
-              <FolderTree />{conflict ? (dirty ? '保存并处理冲突' : '处理冲突') : dirty ? '保存并整理' : '重新整理'}
-            </Button>
-          ) : null}
-          {can('subscribe') ? (
-            <Button variant="outline" size="sm" disabled={busy} onClick={() => void subscribe()}>
-              <BellPlus />追这部剧
-            </Button>
-          ) : null}
-          {can('ignore_work') ? (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy}
-              onClick={() => void ignoreWork()}
-              className={dangerBtn}
-              title="忽略整部作品，之后收到该作品的消息直接过滤，且一并忽略待审批中的同作品条目"
-            >
-              <Ban />不再接收
-            </Button>
-          ) : null}
         </div>
         <div className="flex gap-2">
           {can('dismiss') ? (
@@ -355,11 +254,7 @@ export function TaskDetailSheet({ taskId, onClose, onChanged, saveDirs }: TaskDe
               {busy ? <Loader2 className="animate-spin" /> : <Check />}
               {dirty
                 ? '保存并转存'
-                : meta.external_library?.upgrade_basis === 'mismatch_reconfirm'
-                  ? '确认仍要转存'
-                  : meta.external_library?.unavailable
-                    ? '忽略核对仍转存'
-                    : '确认转存'}
+                : '确认转存'}
             </Button>
           ) : null}
         </div>
@@ -437,48 +332,30 @@ export function TaskDetailSheet({ taskId, onClose, onChanged, saveDirs }: TaskDe
           </div>
 
           {/* 异常与待人工诊断块（统一安全灯红） */}
-          {detail.error || organizeError || detail.explanation ? (
+          {detail.error ? (
             <div className="flex gap-2.5 rounded-md border-l-[3px] border-destructive bg-destructive/10 px-3.5 py-3 text-sm">
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive-ink" />
               <div className="min-w-0 space-y-1">
-                <p className="break-words leading-6 text-foreground/95">{detail.explanation?.text ?? (organizeError || detail.error)}</p>
-                {detail.explanation ? <p className="text-xs font-semibold text-destructive-ink">建议：{detail.explanation.label}</p> : null}
-                {detail.explanation && (organizeError || detail.error) ? (
-                  <p className="break-words font-mono text-xs text-muted-foreground">原始错误：{organizeError || detail.error}</p>
-                ) : null}
+                <p className="break-words">{detail.error}</p>
               </div>
             </div>
           ) : null}
 
-          {conflict ? (
-            <Section title="库里已有同一份资源">
-              <OrganizeConflict conflict={conflict} />
-              <p className="text-xs leading-5 text-muted-foreground">点击下方「处理冲突」选择保留哪一份，被替换文件会移入 115 回收站。</p>
-              <ConflictDialog
-                conflict={conflict}
-                open={choosing}
-                onOpenChange={setChoosing}
-                canReplan={can('reorganize')}
-                onChoose={(choice) => void (choice ? run('resolve_conflict', choice) : run('reorganize'))}
-              />
-            </Section>
-          ) : null}
-
-          {needDirs && dirs?.dirs.length && !conflict ? (
+          {needDirs && dirs?.dirs.length ? (
             <Section title="115 保存目录">
               <Select
                 value={targetDir}
                 onValueChange={setTargetDir}
                 className="font-mono text-xs"
                 options={dirs.dirs.map((d) => ({ value: d, label: dirs.paths[d] ? `${d}（${dirs.paths[d]}）` : d }))}
-                placeholder={detail.state === 'pending_approval' ? `自动 · ${detail.auto_path ?? detail.auto_dir ?? '按分类'}`
+                placeholder={detail.state === 'pending_approval' ? `自动 · ${detail.auto_path ?? detail.auto_dir ?? '来源默认目录'}`
                   : `保持当前目录「${detail.context.save_dir_alias ?? '默认'}」`}
                 fallback={detail.state === 'pending_approval'
                   ? { value: autoAlias ?? '', label: `${detail.auto_path ?? detail.auto_dir} · 自动` }
                   : { value: autoAlias ?? '', note: '当前' }}
               />
               {targetDir && targetDir !== autoAlias ? (
-                <p className="mt-1.5 text-xs text-muted-foreground">直接存入「{dirs.paths[targetDir] ?? targetDir}」，不再套用分类子目录。</p>
+                <p className="mt-1.5 text-xs text-muted-foreground">存入任务目录，父目录为「{dirs.paths[targetDir] ?? targetDir}」。</p>
               ) : null}
             </Section>
           ) : null}
@@ -545,20 +422,19 @@ export function TaskDetailSheet({ taskId, onClose, onChanged, saveDirs }: TaskDe
             </Section>
           ) : null}
 
-          {plan.length ? (
-            <Section title="整理结果" icon={FolderTree}>
-              <ul className="space-y-1 rounded-md bg-muted/75 p-3 font-mono text-xs leading-5">
-                {plan.map((item) => (
-                  <li key={`${item.target_dir}/${item.target_name}`} className="break-all">
-                    <span className="text-faint">{item.target_dir}/</span>
-                    <span className="text-foreground">{item.target_name}</span>
-                  </li>
-                ))}
-              </ul>
+          {meta.storage?.landed?.length ? (
+            <Section title="已转存文件">
+              {meta.storage.landed.map(file => <p key={file.id} className="break-all">{file.name}</p>)}
             </Section>
           ) : null}
 
-          <Section title="Telegram 原始消息">
+          {parsed?.ed2k?.length ? (
+            <Section title="115 离线下载 · ed2k">
+              {parsed.ed2k.map(item => <p className="break-all" key={item.hash}>{item.name}</p>)}
+            </Section>
+          ) : null}
+
+          <Section title="来源消息">
             <div className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-muted/75 p-3 font-mono text-xs leading-6 text-muted-foreground">
               {detail.context.raw.text || '（空消息）'}
             </div>

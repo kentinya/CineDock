@@ -90,33 +90,6 @@ class FeedbackRepository(Database):
         return [_feedback_row(r) for r in self._conn.execute(
             f"SELECT * FROM feedback WHERE kind IN ({','.join('?' * len(kinds))}) ORDER BY id", kinds)]
 
-    @_locked
-    def decision_stats(self, window: int, groups: dict[str, str] | None = None) -> dict[str, dict[str, Any]]:
-        """按来源统计最近 window 次人工批准 / 忽略（同一任务只算最新一次），以及其中被修正过识别结果的任务数
-        与「按建议处理」的次数。groups 把来源（小写）归到一组（如同一张来源卡片），按组统计。"""
-        latest: dict[str, dict[str, sqlite3.Row]] = {}
-        for row in self._conn.execute(
-                "SELECT id, task_id, source, kind, advice FROM feedback WHERE kind IN ('approve','reject') "
-                "ORDER BY id DESC LIMIT 20000"):
-            source = (row["source"] or "").lower()
-            source = (groups or {}).get(source, source)
-            tasks = latest.setdefault(source, {})
-            if row["task_id"] not in tasks and len(tasks) < window:
-                tasks[row["task_id"]] = row
-        corrected = {r["task_id"] for r in self._conn.execute("SELECT DISTINCT task_id FROM feedback WHERE kind='correct'")}
-        stats = {}
-        for source, rows in latest.items():
-            advised = [r for r in rows.values() if r["advice"] in ("approve", "reject")]
-            stats[source] = {
-                "decisions": len(rows),
-                "approved": sum(r["kind"] == "approve" for r in rows.values()),
-                "rejected": sum(r["kind"] == "reject" for r in rows.values()),
-                "corrected": sum(task in corrected for task in rows),
-                "advised": len(advised),
-                "followed": sum(r["advice"] == r["kind"] for r in advised),
-            }
-        return stats
-
 
 def _feedback_row(row: sqlite3.Row) -> dict[str, Any]:
     item = dict(row)

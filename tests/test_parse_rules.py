@@ -14,7 +14,7 @@ from reelay.core.service import ConflictError
 from reelay.main import _serve_fetch
 from reelay.providers.parser import _regex_parse
 
-from tests.fakes import FakeAI, SHARE, ServiceCase, media, message, ingest
+from tests.fakes import FakeAI, SHARE, ServiceCase, message, ingest
 
 
 # 这个来源的消息格式：第一行是频道名，片名在「作品：」后面，集数写成「第5、6期」，通用规则都认不出
@@ -255,6 +255,7 @@ class TestDraftPreviews(ServiceCase):
             with self.assertRaises(ValueError):
                 self.service.draft_source_rule(bad)
 
+
     async def test_ed2k_preview_returns_links_and_follows_approval_mode(self):
         self.configure({**self.CFG, "plugins": {"tmdb_enrich": {"enabled": False}}})
         name, size, file_hash = "示例.2026.S01E31.2160p.mkv", 366323694, "0123456789abcdef0123456789abcdef"
@@ -275,19 +276,6 @@ class TestDraftPreviews(ServiceCase):
                     self.assertEqual(result["decision"], expected)
                     self.assertTrue(any("读取电驴链接：1 个视频" in entry for entry in result["trail"]))
         self.assertEqual(self.store.list_tasks(), [])  # 预览不产生转存任务
-
-    def test_naming_preview_uses_the_unsaved_template(self):
-        from reelay.core import runtime
-        preview = self.pl.reg.action("organizer", "preview_plan")
-        payload = {"parsed": {"is_media": True, "media_type": "tv", "title": "剧", "season": 1, "episodes": [2]},
-                   "landed": [{"id": "1", "name": "S01E02.mkv"}]}
-        with runtime.scope(self.pl.cfg):
-            saved = preview(payload)["items"][0]["target_name"]
-            draft = preview({**payload, "naming": {"tv": "{{title}}/{{title}}.{{season_episode}}{{fileExt}}"}})
-            self.assertEqual(draft["items"][0]["target_name"], "剧.S01E02.mkv")
-            self.assertNotEqual(saved, "剧.S01E02.mkv")
-            with self.assertRaises(ValueError):
-                preview({**payload, "naming": {"tv": "{{ title"}})
 
 
 class TestSourceMessages(ServiceCase):
@@ -328,49 +316,3 @@ class TestSourceMessages(ServiceCase):
             request.assert_not_called()
             with self.assertRaisesRegex(ConflictError, "手动粘贴"):
                 await self.service.source_messages("@other")
-
-
-class TestSourceDraft(ServiceCase):
-    DRAFT = {"approval_mode": "manual", "parser": "llm", "save_to": "剧集", "episodes_from": "share",
-             "must_have": ["115.com"], "block_keywords": ["招商"], "summary": "剧集更新频道",
-             "notes": ["偶尔有合集，先人工确认"]}
-
-    async def test_draft_is_validated_and_tried_on_every_sample(self):
-        self.parser._client = FakeAI(self.DRAFT, media(title="剧"), media(is_media=False, title=None, media_type=None))
-        result = await self.service.draft_source("@new_bot", [f"剧 第3集 {SHARE}", "招商：投放广告 联系 @x", " "])
-        self.assertEqual(result["draft"], {"bot": "@new_bot", "approval_mode": "manual", "parser": "llm",
-                                           "save_to": "剧集", "episodes_from": "share",
-                                           "filters": {"must_have": ["115.com"], "block_keywords": ["招商"]}})
-        self.assertEqual([r["decision"] for r in result["results"]], ["ask", "skip"])
-        self.assertEqual(result["results"][0]["title"], "剧")
-        self.assertFalse(result["exists"])
-        self.assertNotIn("sources", json.loads(self.config_path.read_text(encoding="utf-8")))  # 不写入配置
-        purposes = {p["purpose"] for p in self.service.llm_usage()["purposes"]}
-        self.assertEqual(purposes, {"source_draft", "parse"})
-
-    async def test_draft_filters_are_checked_against_messages_you_approved(self):
-        # 样例全是电影时 AI 可能把「🎬」当必含词，会挡掉这个来源的剧集消息
-        for i, text in enumerate((f"🎬 电影 (2026) 2160p {SHARE}", f"📺 剧 S01E03 {SHARE}")):
-            past = message(text=text, msg_id=str(i), source="@new_bot")
-            self.store.save_task(past)
-            self.store.add_feedback(task_id=past.task_id, source="@new_bot", kind="approve", text=text, parsed={}, label={})
-        self.parser._client = FakeAI({**self.DRAFT, "must_have": ["🎬"]}, media(title="电影", media_type="movie"))
-        result = await self.service.draft_source("@new_bot", [f"🎬 电影 (2026) 2160p {SHARE}"])
-        self.assertEqual(result["approved_checked"], 2)
-        self.assertEqual([(b["reason"], b["preview"]) for b in result["blocked_approved"]],
-                         [("未命中 must_have", "📺 剧 S01E03 <链接>")])
-        # 必含词写的是链接域名时也按原始消息（含链接）核对，不会误报
-        self.parser._client = FakeAI(self.DRAFT, media(title="电影", media_type="movie"))
-        result = await self.service.draft_source("@new_bot", [f"🎬 电影 (2026) 2160p {SHARE}"])
-        self.assertEqual(result["blocked_approved"], [])
-
-    async def test_bad_input_and_missing_ai_are_reported(self):
-        with self.assertRaises(ValueError):
-            await self.service.draft_source("@x", [])
-        self.parser._client = None
-        with self.assertRaises(ConflictError):
-            await self.service.draft_source("@x", ["样例"])
-
-
-if __name__ == "__main__":
-    unittest.main()

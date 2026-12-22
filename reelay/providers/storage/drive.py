@@ -281,12 +281,6 @@ class P115Drive:
     def mkdir(self, parent: int, name: str) -> int:
         return make_dir(self._auth, self._client, parent, name)
 
-    def rename(self, fid: int, name: str) -> None:
-        self._auth.rename(int(fid), name)
-
-    def move(self, fid: int, cid: int) -> None:
-        self._auth.move(int(fid), int(cid))
-
     def delete(self, ids: list[int]) -> None:
         self._auth.delete([int(x) for x in ids])
 

@@ -231,7 +231,7 @@ export default function TasksPage() {
   return (
     <Page
       title="任务"
-      description="每条消息从接收到入库的完整记录。"
+      description="查看 115 分享转存和 ed2k 离线下载的识别、去重与核验记录。"
       actions={(
         <>
           <Button variant={selecting ? 'secondary' : 'outline'} size="sm" onClick={() => (selecting ? stopSelecting() : setSelecting(true))}>

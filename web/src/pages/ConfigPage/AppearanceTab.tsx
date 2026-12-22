@@ -27,7 +27,7 @@ export function AppearanceTab() {
         </div>
         <SwitchRow
           title={<span className="inline-flex items-center gap-1.5"><Layers className="size-3.5 text-muted-foreground" />毛玻璃效果</span>}
-          description="顶栏、弹窗与提醒微微透出背景剧照氛围；检片台与列表内容保持实色以确保高对比可读。"
+          description="顶栏、弹窗与提醒微微透出背景剧照氛围；任务列表保持实色以确保高对比可读。"
           checked={glass.enabled} onCheckedChange={setGlass} disabled={glass.reduced}
         />
         {glass.reduced ? (
@@ -42,7 +42,7 @@ export function AppearanceTab() {
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold">示例资源卡片</span>
               <div className="flex items-center gap-1.5">
-                <ToneBadge tone="success">已入库</ToneBadge>
+                <ToneBadge tone="success">已转存</ToneBadge>
                 <ToneBadge tone="warning">待确认</ToneBadge>
               </div>
             </div>

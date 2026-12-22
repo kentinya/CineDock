@@ -1,4 +1,4 @@
-/** 网络代理：Telegram、TMDB、AI 服务与 GitHub（检查更新）经 HTTP 或 SOCKS5 代理连接；115 在国内，始终直连。 */
+/** 网络代理：Telegram、TMDB、AI 服务经 HTTP 或 SOCKS5 代理连接；115 在国内，始终直连。 */
 import { useState } from 'react';
 import { CircleAlert, CircleCheck, Globe, Info, Loader2, PlugZap, Route } from 'lucide-react';
 import { toast } from 'sonner';
@@ -16,10 +16,9 @@ import { SecretField } from './SecretField';
 import { normalizeUrl } from './shared';
 
 const SERVICES = [
-  { key: 'telegram', title: 'Telegram', description: '监听来源、控制 Bot、终端里的登录（python -m reelay.login）与读取 telegra.ph 页面。' },
-  { key: 'tmdb', title: 'TMDB', description: '补全片名与海报，追剧订阅找剧与缺集追更。' },
+  { key: 'telegram', title: 'Telegram', description: '监听来源与终端登录。' },
+  { key: 'tmdb', title: 'TMDB', description: '获取作品标识、片名和年份。' },
   { key: 'ai', title: 'AI 服务', description: '用国内的 AI 服务或本地模型时可以关掉。' },
-  { key: 'github', title: 'GitHub', description: '检查新版本（插件「版本更新检查」）。' },
 ];
 
 /** 地址和已保存的不同时，已保存的代理密码属于原来的地址（保存设置时清除），新地址的密码先放在

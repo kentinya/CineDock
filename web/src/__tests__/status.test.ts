@@ -1,8 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { connectionMeta, resourceLinkMeta, STAGE_LABELS, STATE_META, workerStatus } from '@/lib/status';
-import { HOOK_STAGES } from '@/pages/ConfigPage/shared';
+import { connectionMeta, resourceLinkMeta, STATE_META, workerStatus } from '@/lib/status';
 
 describe('识别测试的资源链接提示', () => {
   const ed2k = [{
@@ -39,21 +38,6 @@ describe('任务状态文案与后端状态机保持一致', () => {
     expect(Object.keys(STATE_META).sort()).toEqual(backendStates.sort());
   });
 
-  it('后端 HOOK_STAGES 与 EVENTS 的每个取值都有中文阶段名，且 HOOK_STAGES 顺序一致', () => {
-    const contracts = readFileSync(resolve(import.meta.dirname, '../../../reelay/core/contracts.py'), 'utf8');
-    const parseTuple = (name: string) => {
-      const m = new RegExp(`${name} = \\(([\\s\\S]*?)\\)`).exec(contracts);
-      return [...(m?.[1] ?? '').matchAll(/^\s+"([a-z_]+)"/gm)].map((x) => x[1]);
-    };
-    const backendHooks = parseTuple('HOOK_STAGES');
-    const backendEvents = parseTuple('EVENTS');
-    expect(backendHooks.length).toBeGreaterThanOrEqual(4);
-    expect(backendEvents.length).toBeGreaterThanOrEqual(5);
-    expect([...HOOK_STAGES]).toEqual(backendHooks);
-    for (const stage of [...backendHooks, ...backendEvents]) {
-      expect(STAGE_LABELS[stage]).toBeTruthy();
-    }
-  });
 });
 
 describe('Worker 状态', () => {

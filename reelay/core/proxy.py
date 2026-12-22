@@ -22,8 +22,7 @@ from typing import Any
 
 from . import runtime, secret_store, telegram
 
-SERVICES = {"telegram": "Telegram", "tmdb": "TMDB", "ai": "AI 服务", "github": "GitHub（检查更新）"}
-GITHUB_PROBE = "https://api.github.com"
+SERVICES = {"telegram": "Telegram", "tmdb": "TMDB", "ai": "AI 服务"}
 SCHEMES = ("http", "socks5", "socks5h")
 PROBE_TIMEOUT = 15
 _CLIENTS: dict[str, Any] = {}
@@ -145,7 +144,7 @@ async def probe(url: str, services: list[str], *, tmdb_url: str, llm_url: str,
             if service == "telegram":
                 await _probe_telegram(url, api_id, api_hash)
             else:
-                target = {"tmdb": f"{tmdb_url}/configuration", "ai": f"{llm_url}/models"}.get(service, GITHUB_PROBE)
+                target = {"tmdb": f"{tmdb_url}/configuration", "ai": f"{llm_url}/models"}[service]
                 await _probe_http(url, target)
             error = None
         except Exception as exc:  # noqa: BLE001 - 原因交给用户判断（代理认证、规则或节点）

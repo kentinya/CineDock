@@ -1,4 +1,4 @@
-import { Bot, Film, PlugZap, Send, Sparkles } from 'lucide-react';
+import { Film, PlugZap, Send, Sparkles } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import Auth115Card from '@/components/Auth115Card';
 import { Panel } from '@/components/app/Panel';
@@ -9,7 +9,7 @@ import type { IConnection } from '@/lib/types';
 import type { Obj } from '@/lib/values';
 import { P115LimitsPanel } from './ServiceTabs';
 
-const ICONS: Record<string, LucideIcon> = { telegram: Send, control_bot: Bot, llm: Sparkles, tmdb: Film };
+const ICONS: Record<string, LucideIcon> = { telegram: Send, llm: Sparkles, tmdb: Film };
 
 export function ConnectionsTab({ connections, config, setField }: {
   connections: Record<string, IConnection>; config: Obj; setField: (key: string, name: string, value: unknown) => void;

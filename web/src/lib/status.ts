@@ -1,5 +1,5 @@
 /** 内部取值 → 中文标签与色调：界面只展示这里的文案，不直接展示后端取值。插件专属的取值放在插件自己的目录。 */
-import type { AdviceAction, IParsedResource, TaskState } from '@/lib/types';
+import type { IParsedResource, TaskState } from '@/lib/types';
 
 export type Tone = 'neutral' | 'info' | 'primary' | 'warning' | 'success' | 'danger';
 
@@ -24,13 +24,13 @@ export const STATE_META: Record<TaskState, { label: string; tone: Tone }> = {
   skipped: { label: '已忽略', tone: 'neutral' },
   saving: { label: '转存中', tone: 'info' },
   stored: { label: '已转存', tone: 'info' },
-  organizing: { label: '整理中', tone: 'info' },
+  organizing: { label: '旧任务待核验', tone: 'info' },
   need_manual: { label: '待人工', tone: 'danger' },
-  done: { label: '已入库', tone: 'success' },
+  done: { label: '已转存', tone: 'success' },
   failed: { label: '失败', tone: 'danger' },
 };
 
-/** 还在流水线上推进的状态（识别、排队、转存、整理）。 */
+/** 还在流水线上推进的状态（识别、排队、转存、核验）。 */
 export const ACTIVE_STATES: TaskState[] = ['received', 'parsed', 'queued', 'saving', 'stored', 'organizing'];
 
 /** 任务列表的筛选分组：一个分组对应后端的一个或多个状态；异常与待处理排在前面，移动端首屏可见。 */
@@ -40,7 +40,7 @@ export const STATE_GROUPS: Array<{ key: string; label: string; states: TaskState
   { key: 'manual', label: '待人工', states: ['need_manual'] },
   { key: 'failed', label: '失败', states: ['failed'] },
   { key: 'active', label: '进行中', states: ACTIVE_STATES },
-  { key: 'done', label: '已入库', states: ['done'] },
+  { key: 'done', label: '已转存', states: ['done'] },
   { key: 'filtered', label: '已过滤', states: ['rejected', 'skipped'] },
 ];
 
@@ -63,7 +63,6 @@ export const DECISION_META: Record<string, { label: string; tone: Tone }> = {
   skip: { label: '建议忽略', tone: 'neutral' },
 };
 
-/** 识别结果中的资源链接；与后端一致，115 分享优先于电驴链接。 */
 export function resourceLinkMeta(parsed: IParsedResource | null | undefined): { label: string; tone: Tone } {
   if (parsed?.share_code) return { label: '已提取 115 链接', tone: 'success' };
   if (parsed?.ed2k?.length) return { label: '已提取电驴链接', tone: 'success' };
@@ -71,8 +70,6 @@ export function resourceLinkMeta(parsed: IParsedResource | null | undefined): { 
 }
 
 /** 审批建议的色调；文案由后端给出。 */
-export const ADVICE_TONE: Record<AdviceAction, Tone> = { approve: 'success', reject: 'neutral', review: 'warning' };
-
 export const MEDIA_TYPE_LABELS: Record<string, string> = { movie: '电影', tv: '剧集', anime: '动漫' };
 
 /* ---------------- 连接与运行 ---------------- */
@@ -126,18 +123,12 @@ export const REALTIME_LABELS: Record<'live' | 'polling' | 'offline', string> = {
 };
 
 /** AI 调用的用途（llm_calls.purpose）。 */
-export const AI_PURPOSE_LABELS: Record<string, string> = {
-  parse: '识别消息', preference: '按偏好判断', assist: '转人工前兜底', compile: '一句话生成规则', advice: '审批建议措辞',
-  subscribe: '订阅解析', source_draft: '来源接入向导', parse_rules: '起草识别规则', source_quality: '来源质量评估',
-  assistant: '控制 Bot 对话', explain: '失败解释', daily: '日报', other: '其他',
-};
-
 /* ---------------- 设置 ---------------- */
 
-// 确认方式：manual / auto；是否发 Bot 通知是另一个开关（bot_notify）
+// 确认方式：manual / auto
 export const approvalLabels: Record<string, string> = {
   manual: '人工确认',
-  auto: 'AI 处理',
+  auto: '自动转存',
 };
 
 // 审批超时动作：remind / skip
@@ -165,47 +156,18 @@ export const LOG_LEVELS: Array<{ value: string; label: string }> = [
   { value: 'WARNING', label: '警告（WARNING）' }, { value: 'ERROR', label: '错误（ERROR）' },
 ];
 
-/** 版本偏好（release）的可选值。 */
-export const RELEASE_OPTIONS: Record<'subtitles' | 'audio' | 'sources' | 'hdr', Array<{ value: string; label: string }>> = {
-  subtitles: [
-    { value: 'chs', label: '简体中字' }, { value: 'cht', label: '繁体中字' }, { value: 'eng', label: '英字' },
-    { value: 'jpn', label: '日字' }, { value: 'kor', label: '韩字' },
-  ],
-  audio: [
-    { value: 'mandarin', label: '国语' }, { value: 'cantonese', label: '粤语' }, { value: 'english', label: '英语' },
-    { value: 'japanese', label: '日语' }, { value: 'korean', label: '韩语' },
-  ],
-  sources: [
-    { value: 'remux', label: 'Remux' }, { value: 'bluray', label: '蓝光' }, { value: 'web-dl', label: 'WEB-DL' },
-    { value: 'webrip', label: 'WEBRip' }, { value: 'hdtv', label: 'HDTV' }, { value: 'dvd', label: 'DVD' },
-  ],
-  hdr: [
-    { value: 'any', label: '不在意' }, { value: 'prefer', label: '优先 HDR / 杜比视界' }, { value: 'avoid', label: '避开 HDR（设备不支持）' },
-  ],
-};
-
-/** 能力槽位 → 中文名 */
 export const SLOT_LABELS: Record<string, string> = {
   source: '消息接入方式', parser: '识别方式', decision: '放行方式', storage: '网盘', notify: '通知渠道',
 };
 
 /** 能力实现的内部名 → 中文名；不在这里的实现用扩展目录里的 label。 */
 export const PROVIDER_LABELS: Record<string, Record<string, string>> = {
-  decision: { default: '规则判断', subscription: '规则 + 订阅放行（推荐）', llm: 'AI 按偏好判断（含订阅放行）' },
   parser: { llm: 'AI 识别（推荐）', regex: '规则识别' },
   source: { telegram: 'Telegram 个人账号' },
   storage: { p115: '115 网盘' },
-  notify: { console: '控制 Bot / 日志' },
+  notify: { console: '运行日志' },
 };
 
-/** 运行时机（hook 阶段 / 事件名）→ 中文 */
-export const STAGE_LABELS: Record<string, string> = {
-  before_parse: '识别前', after_parse: '识别完成后', before_save: '转存前', after_save: '转存完成后',
-  on_message: '收到消息时', on_identified: '识别出资源后', on_rejected: '判为广告后',
-  on_saved: '入库后', on_failed: '失败时', on_daily: '每日',
-};
-
-/** 插件字段与 TMDB 语言的可选值 → 中文 */
 export const CHOICE_LABELS: Record<string, string> = {
   'zh-CN': '简体中文', 'zh-TW': '繁體中文', 'en-US': 'English',
 };

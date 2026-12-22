@@ -1,18 +1,9 @@
-"""发布版本信息：字幕、音轨、HDR、片源、编码与打包形式。
-
-LLM 在识别时一并抽取（strict schema + 本地校验）；规则从正文再抽一遍补上 LLM 漏掉的明确标记。
-同一集多个版本时由 ``compare`` 按用户偏好（``release`` 配置）择优：收件箱推荐版本与整理时的洗版
-用同一套比较。比较依次看：偏好的字幕语言 → 清晰度 → HDR 偏好 → 偏好的音轨 → 偏好的片源 → 体积。
-
-消息没写的项（如没提字幕）有两种处理：推荐版本时视为不符合偏好，明确符合偏好的版本优先；
-洗版会删除旧文件，用严格模式 —— 旧文件已知符合偏好而新文件未知时不替换，未知的一方不算更好。
-"""
+"""从消息与文件名提取字幕、音轨、片源和编码信息，补全 AI 识别结果。"""
 from __future__ import annotations
 
 import re
 from typing import Any
 
-from .media import resolution_rank
 
 SUBTITLE_LANGS = ("chs", "cht", "eng", "jpn", "kor")
 SUBTITLE_FORMATS = ("embedded", "external", "hardsub")
@@ -158,72 +149,6 @@ def describe(value: dict | None) -> list[str]:
 # --------------------------------------------------------------------------- #
 DEFAULT_PREFERENCES: dict[str, Any] = {"prefer_subtitles": ["chs", "cht"], "prefer_audio": [], "hdr": "any",
                                        "prefer_sources": []}
-
-
-def validate_preferences(prefs: Any) -> None:
-    if not isinstance(prefs, dict) or set(prefs) - set(DEFAULT_PREFERENCES):
-        raise ValueError(f"release 只支持 {'、'.join(DEFAULT_PREFERENCES)}")
-    for key, allowed in (("prefer_subtitles", SUBTITLE_LANGS), ("prefer_audio", AUDIO_LANGS),
-                         ("prefer_sources", SOURCES)):
-        items = prefs.get(key, [])
-        if type(items) is not list or any(item not in allowed for item in items) or len(set(items)) != len(items):
-            raise ValueError(f"release.{key} 只能包含 {'、'.join(allowed)}，且不能重复（顺序即优先级）")
-    if prefs.get("hdr", "any") not in HDR_PREFERENCES:
-        raise ValueError("release.hdr 必须为 any、prefer 或 avoid")
-
-
-def _rank_in(values: list[str], preferred: list[str]) -> int | None:
-    """偏好列表里的名次分（越靠前越高，没有命中为 0）；values 为空表示未知，返回 None。"""
-    if not values:
-        return None
-    hits = [len(preferred) - preferred.index(v) for v in values if v in preferred]
-    return max(hits, default=0)
-
-
-def _resolution(item: dict) -> int:
-    return item["rank"] if type(item.get("rank")) is int else resolution_rank(item.get("resolution"))
-
-
-def compare(a: dict, b: dict, prefs: dict | None = None, *, strict: bool = False) -> int:
-    """a、b 为 ``{"resolution" 或 "rank", "release", "size"}``（size 为字节数或 None）；
-    1 表示 a 更好，-1 表示 b 更好，0 表示无法区分。
-
-    strict（洗版用，a 是新文件、b 是库中文件）：某项 b 已知而 a 未知时直接返回 0（不能确认新文件不更差），
-    a 已知而 b 未知时这一项跳过；非严格时未知按「不符合偏好」计。
-    """
-    prefs = {**DEFAULT_PREFERENCES, **(prefs or {})}
-    ra, rb = a.get("release") or {}, b.get("release") or {}
-
-    def sign(x, y) -> int:
-        return (x > y) - (x < y)
-
-    def ranked(key: str, preferred: list[str]):
-        values = [(r.get(key) if isinstance(r.get(key), list) else [r[key]] if r.get(key) else []) for r in (ra, rb)]
-        return tuple(_rank_in(v, preferred) for v in values)
-
-    steps = []
-    if prefs["prefer_subtitles"]:
-        steps.append(ranked("subtitles", prefs["prefer_subtitles"]))
-    steps.append((_resolution(a), _resolution(b)))
-    if prefs["hdr"] != "any":
-        want = prefs["hdr"] == "prefer"
-        steps.append(tuple((bool(r.get("hdr")) == want) if (r.get("hdr") or not strict) else None for r in (ra, rb)))
-    if prefs["prefer_audio"]:
-        steps.append(ranked("audio", prefs["prefer_audio"]))
-    if prefs["prefer_sources"]:
-        steps.append(ranked("source", prefs["prefer_sources"]))
-    steps.append((a.get("size"), b.get("size")))
-    for x, y in steps:
-        if strict and y is not None and x is None:
-            return 0
-        if x is None or y is None:
-            if strict:
-                continue
-            x, y = x or 0, y or 0
-        result = sign(x, y)
-        if result:
-            return result
-    return 0
 
 
 def size_bytes(value: Any) -> int | None:

@@ -40,26 +40,6 @@ class _ConfigMixin(_PipelineState):
         with self.scope(ctx):
             return self.services.external_library_view()
 
-    def external_series(self, ctx=None) -> list[dict[str, Any]]:
-        with self.scope(ctx):
-            return self.services.external_series()
-
-    def external_movies(self, ctx=None) -> list[tuple[dict[str, Any], dict[str, Any]]]:
-        with self.scope(ctx):
-            return self.services.external_movies()
-
-    def external_libraries_unavailable(self, ctx=None, *, for_movie: bool = False, for_episode: bool = False) -> bool:
-        with self.scope(ctx):
-            return self.services.external_libraries_unavailable(for_movie=for_movie, for_episode=for_episode)
-
-    def external_library_groups(self) -> list[dict[str, Any]]:
-        with self.scope():
-            return self.services.external_library_groups()
-
-    def external_artwork(self, token: str):
-        with self.scope():
-            return self.services.external_artwork(token)
-
     def apply_config(
         self,
         config: dict,
@@ -167,7 +147,7 @@ class _ConfigMixin(_PipelineState):
         return self.store.config_snapshot(revision) or self.cfg
 
     def stamp_config(self, ctx: PipelineContext) -> None:
-        """任务从此按当前配置执行（接收、重新识别、重新整理时）。"""
+        """任务从此按当前配置执行（接收、重新识别时）。"""
         ctx.ns("runtime")["revision"] = self.revision
 
     async def refresh_metadata(self) -> int:
@@ -235,18 +215,10 @@ class _ConfigMixin(_PipelineState):
         return f"{root.rstrip('/')}/{rest}" if rest else root
 
     def target_preview(self, ctx: PipelineContext) -> str:
-        """不手动改目录时任务将存入的位置（已固定目录优先，否则按二级分类），供审批卡片与管理台展示。"""
-        pinned = (ctx.meta.get("library") or {}).get("pinned")
-        if pinned:
-            return pinned
-        with self.scope(ctx):
-            for hook in self.reg.hooks_for("before_save", self.task_config(ctx)):
-                if hasattr(hook, "preview"):
-                    return hook.preview(ctx)
+        """任务实际使用的保存目录。"""
         return ctx.save_dir_alias or ctx.source_rule.get("save_to") or "默认"
 
     def rule_for(self, source: str) -> dict[str, Any]:
         merged = copy.deepcopy(self.cfg["defaults"])
-        merged["forward"] = copy.deepcopy(self.cfg["forward"])
         rule = find_source(self.cfg["sources"], source)  # 一张卡片可以写多个来源，共用它的设置
         return merge_config(merged, rule) if rule else merged

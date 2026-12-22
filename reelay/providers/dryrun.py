@@ -1,10 +1,10 @@
 """模拟模式：内置样例消息源与内存网盘，不访问网络、不需要任何账号。
 
-``python -m reelay.main --dry-run`` 用它们走完「监听 → 识别 → 审批 → 转存 → 整理」的全过程：
+``python -m reelay.main --dry-run`` 用它们走完「监听 → 识别 → 审批 → 转存 → 核验」的全过程：
 
 - ``DryRunSource``（source/dryrun）：吐几条样例消息（剧集、广告、电影）后结束；
-- ``DryRunStorage``（storage/dryrun）：分享内容按识别结果生成，转存与整理都在 ``MemoryDrive`` 里真实执行并读回
-  核验，与 115 存储走同一套选集、核验与整理逻辑，只是网盘在内存里。
+- ``DryRunStorage``（storage/dryrun）：分享内容按识别结果生成，转存与核验都在 ``MemoryDrive`` 里真实执行并读回
+  核验，与 115 存储走同一套选集与核验逻辑，只是网盘在内存里。
 
 两者不自动注册（正式运行时不能选到，否则「转存成功」的资源只在内存里），由 ``install`` 加进模拟运行的注册目录。
 """
@@ -17,7 +17,7 @@ from typing import Any, Awaitable, Callable
 
 from ..core.contracts import PipelineContext, RawMessage
 from ..core.media import resolution_name
-from .storage.selection import ShareStorage, describe_ed2k, describe_share, file_record
+from .storage.selection import ShareStorage, describe_ed2k, describe_share, ed2k_listing, file_record
 
 EmitFn = Callable[[RawMessage], Awaitable[None]]
 
@@ -57,7 +57,7 @@ class DryRunSource:
 
 
 class MemoryDrive:
-    """内存里的网盘：目录与文件都有 int ID，接口与整理用的 ``P115Drive`` 相同。没见过的目录 ID 当作空目录。"""
+    """内存里的网盘：目录与文件都有 int ID，接口与 ``P115Drive`` 相同。没见过的目录 ID 当作空目录。"""
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
@@ -100,14 +100,6 @@ class MemoryDrive:
             self._next += 1
             self._items[self._next] = self._entry(self._next, self._dir(parent), name, is_dir=True)
             return self._next
-
-    def rename(self, fid: int, name: str) -> None:
-        with self._lock:
-            self._items[int(fid)]["name"] = name
-
-    def move(self, fid: int, cid: int) -> None:
-        with self._lock:
-            self._items[int(fid)]["parent_id"] = self._dir(cid)
 
     def delete(self, ids: list[int]) -> None:
         with self._lock:
@@ -156,7 +148,7 @@ class _SampleShare:
 
 
 class DryRunStorage(ShareStorage):
-    """模拟存储：转存与整理都在内存网盘里执行并读回核验，不访问网盘。"""
+    """模拟存储：转存与核验都在内存网盘里执行并读回核验，不访问网盘。"""
     name = "dryrun"
     ui_label = "模拟存储（不访问网盘）"
 
@@ -187,7 +179,8 @@ class DryRunStorage(ShareStorage):
                 "next_offset": offset + len(page) if offset + len(page) < len(dirs) else None}
 
     async def prepare(self, ctx: PipelineContext) -> dict[str, Any]:
-        selection = await self.select(ctx, _SampleShare(ctx.parsed).iterdir())
+        listing = ed2k_listing(ctx.parsed) if ctx.parsed.ed2k and not ctx.parsed.share_code else _SampleShare(ctx.parsed).iterdir()
+        selection = await self.select(ctx, listing)
         parent, name = int(ctx.save_dir_cid), f".reelay-{ctx.task_id}"
         stage = next((x["id"] for x in self.drive.iterdir(parent) if x["is_dir"] and x["name"] == name), None)
         return {"to_cid": parent, "staging_cid": stage or self.drive.mkdir(parent, name), **selection}

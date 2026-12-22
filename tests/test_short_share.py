@@ -123,14 +123,6 @@ class TestShortSharePipeline(ServiceCase):
         self.assert_request_has_no_secrets({"messages": payload})
 
     async def test_both_draft_requests_scrub_sample_before_truncation_and_keep_domain(self):
-        self.parser._client = FakeAI({"approval_mode": "manual", "parser": "regex", "save_to": "电影",
-                                     "episodes_from": "share", "must_have": ["115cdn.com"], "block_keywords": [],
-                                     "summary": "电影来源", "notes": []})
-        result = await self.service.draft_source("@other_bot", [POST])
-        self.assertEqual(result["results"][0]["decision"], "ask")
-        calls = self.parser._client.calls
-        self.assert_request_has_no_secrets(calls[0])
-        self.assertIn("<链接:115cdn.com>", calls[0]["messages"][1]["content"])
         self.parser._client = FakeAI({"rules": {}, "notes": []})
         long_sample = f"{FILENAME}\n{'简介' * 180} {SHORT_URL}\n密码：`q7b2`"
         result = await self.service.draft_parse_rules("@other_bot", [long_sample, POST + " 提取码：`q7b2`"])

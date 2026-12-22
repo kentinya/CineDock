@@ -95,14 +95,6 @@ CREATE TABLE IF NOT EXISTS outbox (
 );
 CREATE INDEX IF NOT EXISTS idx_outbox_ready ON outbox(status, next_attempt);
 CREATE INDEX IF NOT EXISTS idx_outbox_task_order ON outbox(task_id, kind, target, status, id);
-CREATE TABLE IF NOT EXISTS bot_cards (     -- 控制 Bot 发出的审批卡片：任务在别处处理后据此改卡片
-    chat       TEXT NOT NULL,
-    message_id INTEGER NOT NULL,
-    task_id    TEXT NOT NULL,
-    created_at REAL NOT NULL,
-    PRIMARY KEY (chat, message_id)
-);
-CREATE INDEX IF NOT EXISTS idx_bot_cards_task ON bot_cards(task_id);
 CREATE TABLE IF NOT EXISTS runtime_health (
     component TEXT PRIMARY KEY,
     payload TEXT NOT NULL,
@@ -166,17 +158,6 @@ CREATE TABLE IF NOT EXISTS config_snapshots (
     config TEXT NOT NULL,                -- 当时的有效配置（JSON，不含密钥）
     created_at REAL NOT NULL
 );
-CREATE TABLE IF NOT EXISTS subscriptions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    identity TEXT NOT NULL UNIQUE,       -- tmdb:<tmdbid>:S<季> 或 title:<规范片名>:S<季>
-    title TEXT NOT NULL,
-    season INTEGER NOT NULL,
-    total INTEGER,                       -- 这一季的总集数（缺集巡检用），不知道为 NULL
-    tmdbid INTEGER,
-    auto INTEGER NOT NULL DEFAULT 1,     -- 1：新集自动转存；0：只巡检缺集
-    finished TEXT,                       -- 一季播完且全部入库后自动结束：{"date", "episodes"}；在追为 NULL
-    created_at REAL NOT NULL
-);
 -- 只读汇总缓存的失效计数（见 Database._cached）：媒体库相关的数据（已入库任务、内容级去重记录）变化时由触发器加一。
 -- 心跳、Outbox 等高频写入不影响它，缓存不会因为它们失效；计数在库里，另一个进程的写入同样能看到。
 CREATE TABLE IF NOT EXISTS generations (
@@ -196,14 +177,6 @@ CREATE TRIGGER IF NOT EXISTS gen_library_dedup_update AFTER UPDATE ON dedup WHEN
 BEGIN UPDATE generations SET value=value+1 WHERE name='library'; END;
 CREATE TRIGGER IF NOT EXISTS gen_library_dedup_delete AFTER DELETE ON dedup WHEN OLD.kind='episode'
 BEGIN UPDATE generations SET value=value+1 WHERE name='library'; END;
-CREATE TABLE IF NOT EXISTS ignored_works (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    identity TEXT NOT NULL UNIQUE,       -- tmdb:<kind>:<tmdbid> 或 title:<规范片名>
-    title TEXT NOT NULL,
-    tmdbid INTEGER,
-    kind TEXT,                           -- movie | tv；没有 tmdbid 时为 NULL
-    created_at REAL NOT NULL
-);
 """
 
 SYSTEM_TASK = "system"

@@ -1,13 +1,11 @@
 # Media Inbox 115。首次启动会生成 data/config.yaml。以下 ID 和来源仅为示例。
 system:
-  runtime: {transfer_only: true}
   providers: {source: telegram, notify: []}
   save_dirs: {默认: "123456"}
   defaults:
     approval_mode: auto
-    parser: regex
+    parser: regex  # 配置 AI 服务后可改为 llm
     decision: default
-    bot_notify: false
     storage: p115
     episodes_from: share
     save_to: 默认
@@ -18,8 +16,3 @@ plugins:
   jellyfin: {enabled: true}
   tmdb_enrich: {enabled: true}
   share_probe: {enabled: true}
-  organizer: {enabled: false}
-  episode_tracker: {enabled: false}
-  update_check: {enabled: false}
-  daily_report: {enabled: false}
-  failure_explainer: {enabled: false}

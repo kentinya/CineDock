@@ -1,14 +1,13 @@
-"""分享视频筛选、只读描述、电驴清单与落地文件核验（选集与核验规则与具体网盘无关）。"""
+"""分享视频筛选、只读描述、落地文件核验（选集与核验规则与具体网盘无关）。"""
 from __future__ import annotations
 
 import re
 from typing import Any
 
 from ...core import ai, assist, release, runtime
-from ...core.contracts import AlreadyStored, NeedsManual, PipelineContext, TransferUncertain, UpgradeReview
+from ...core.contracts import AlreadyStored, NeedsManual, PipelineContext, TransferUncertain
 from ...core.media import (
     episode_of,
-    file_resolution_rank,
     is_episodic,
     is_extra,
     is_video,
@@ -45,8 +44,7 @@ def _movie_choice_problem(videos: list[dict], chosen: str, parsed) -> str | None
 
 
 def _select_video_items(video_items: list[dict], parsed, *, stored=(), scope: str = 'share',
-                        hints: dict | None = None, tmdb_ns: dict | None = None,
-                        upgrade_check: dict[str, int] | None = None) -> dict:
+                        hints: dict | None = None, tmdb_ns: dict | None = None) -> dict:
     """确定本次转存的文件。分享清单是集数的事实来源，消息/LLM 给出的集数只作提示。
 
     返回 ``{'files', 'episodes', 'season', 'pairs'}``：每个文件带自己的季与集，``pairs`` 为
@@ -152,47 +150,14 @@ def _select_video_items(video_items: list[dict], parsed, *, stored=(), scope: st
             raise NeedsManual(f'分享内未找到消息声明的集数 {sorted(missing)}')
         groups = {pair: items for pair, items in groups.items() if pair in target_pairs}
         multi_items = [(item, ps) for item, ps in multi_items if set(ps) & target_pairs]
-    # 先剔除已入库或超出选择范围的单文件多集：仅当确实需要接收（含缺集或潜在洗版）该合并文件时才转人工
+    # 先剔除已入库或超出选择范围的单文件多集：仅当确实需要接收（含缺集）该合并文件时才转人工
     stored_set = {(int(s), int(ep)) for s, ep in stored}
     for item, ps in multi_items:
         relevant = [p for p in ps if target_pairs is None or p in target_pairs]
         needed_in_item = [p for p in relevant if p not in stored_set]
-        upgradable_in_item = [
-            p for p in relevant
-            if p in stored_set and upgrade_check
-            and (base_r := int(upgrade_check.get(f'{p[0]}:{p[1]}') or 0)) > 0
-            and file_resolution_rank(item) > base_r
-        ]
-        if needed_in_item or upgradable_in_item:
+        if needed_in_item:
             span = pairs_text(ps, with_season=True)
             raise NeedsManual(f'分享内存在单文件多集「{item.get("name", "")}」（覆盖 {span}），需人工确认')
-    # 开启剧集洗版时，先对已入库的重叠集按实际文件清晰度检查是否可升级，再执行普通去重
-    if upgrade_check:
-        upgrade_hits: list[tuple[int, int]] = []
-        up_file_ranks: dict[str, int] = {}
-        for pair in sorted(set(groups) & stored_set):
-            base_r = int(upgrade_check.get(f'{pair[0]}:{pair[1]}') or 0)
-            if base_r <= 0:
-                continue
-            best_r = max((file_resolution_rank(x) for x in groups[pair]), default=0)
-            if best_r > base_r:
-                upgrade_hits.append(pair)
-                up_file_ranks[f'{pair[0]}:{pair[1]}'] = best_r
-        if upgrade_hits:
-            all_single = sorted(groups)
-            share_pair_ranks = {
-                f'{s}:{e}': max((file_resolution_rank(x) for x in groups[(s, e)]), default=0)
-                for s, e in all_single
-            }
-            missing_after_stored = sorted(set(groups) - stored_set)
-            raise UpgradeReview(
-                '准备阶段发现已入库集存在更高画质文件，需人工确认洗版',
-                upgrade_pairs=upgrade_hits,
-                file_ranks=up_file_ranks,
-                share_pairs=[[s, e] for s, e in all_single],
-                share_pair_ranks=share_pair_ranks,
-                missing_pairs=missing_after_stored,
-            )
     wanted = sorted(set(groups) - stored_set)
     if not wanted:
         covered = set(groups) | {p for _, ps in multi_items for p in ps if target_pairs is None or p in target_pairs}
@@ -267,12 +232,6 @@ def _describe_videos(videos: list[dict], parsed, *, tmdb_ns: dict | None = None)
     try:
         selection = _select_video_items(videos, parsed, scope='share', tmdb_ns=tmdb_ns)
         result.update(season=selection['season'], episodes=selection['episodes'], pairs=selection['pairs'])
-        if selection['pairs']:
-            result['pair_ranks'] = {
-                f"{f['season']}:{f['episode']}": file_resolution_rank(f)
-                for f in selection['files']
-                if type(f.get('season')) is int and type(f.get('episode')) is int
-            }
     except NeedsManual as exc:
         result.update(status='issue', note=str(exc))
     return result
@@ -384,8 +343,7 @@ class ShareStorage(ai.UsesAI):  # 转人工前的 AI 兜底
         return _select_video_items(listing, ctx.parsed,
                                    stored=ctx.ns('storage').get('stored_episodes') or [],
                                    scope=ctx.source_rule.get('episodes_from', 'share'),
-                                   hints=hints, tmdb_ns=ctx.meta.get('tmdb'),
-                                   upgrade_check=ctx.ns('storage').get('upgrade_check'))
+                                   hints=hints, tmdb_ns=ctx.meta.get('tmdb'))
 
     async def select(self, ctx: PipelineContext, listing: list[dict]) -> dict:
         """按规则确定转存文件；规则无法确定时先让 AI 给出方案，方案经同一套规则校验，不过再转人工。"""

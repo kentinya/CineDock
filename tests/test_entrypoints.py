@@ -52,7 +52,7 @@ class TestEntrypoints(unittest.TestCase):
 
 
 class TestMainProcess(unittest.IsolatedAsyncioTestCase):
-    """主进程的常驻循环：升级后原地重启，任何常驻服务意外退出都不能留下空转进程。"""
+    """主进程的常驻循环：任何常驻服务意外退出都不能留下空转进程。"""
 
     def setUp(self):
         env = patch.dict(os.environ, {}, clear=True)
@@ -71,7 +71,7 @@ class TestMainProcess(unittest.IsolatedAsyncioTestCase):
         from reelay.core.bootstrap import open_service
         self.service = open_service(temp.name)
 
-    async def run_live(self, *, source=None, requested=False):
+    async def run_live(self, *, source=None):
         from reelay import main as entry
 
         class IdleWorker:
@@ -87,17 +87,12 @@ class TestMainProcess(unittest.IsolatedAsyncioTestCase):
         with patch.object(entry, "open_service", return_value=self.service), \
                 patch.object(entry, "Worker", IdleWorker), \
                 patch.object(entry, "_source_loop", source or idle_source), \
-                patch.object(entry.upgrade, "restart_requested", return_value=requested), \
                 patch.object(self.service.store, "close") as close:
             try:
                 return await asyncio.wait_for(entry._run_live(), 5)
             finally:
                 close.assert_called_once()  # 无论怎么退出都关闭数据库
                 self.addCleanup(self.service.store.close)
-
-    async def test_restart_request_returns_the_restart_code(self):
-        from reelay import main as entry
-        self.assertEqual(await self.run_live(requested=True), entry.RESTART)
 
     async def test_a_service_stopping_unexpectedly_ends_the_process(self):
         async def stops_at_once(*args, **kwargs):

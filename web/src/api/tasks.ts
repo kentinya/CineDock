@@ -3,7 +3,7 @@ import { get, patch, post, query } from './request';
 
 /** 任务操作的接口（POST /api/tasks/<id>/<endpoint>）。accept-partial：转存只到一部分时按已到的文件继续；
  *  abandon：放弃这次转存，删除暂存目录后忽略。 */
-export type TaskEndpoint = 'approve' | 'reject' | 'retry' | 'reparse' | 'reorganize' | 'reconcile'
+export type TaskEndpoint = 'approve' | 'reject' | 'retry' | 'reparse' | 'reconcile'
   | 'accept-partial' | 'abandon';
 
 export interface ITaskFilters {

@@ -61,7 +61,7 @@ class TestWorkerBackoffAndAuthPause(PipelineCase):
         worker = Worker(self.pipeline(registry=registry), self.store)
         ctx = self.queued()
         await worker._handle(ctx.task_id, TaskState.QUEUED)
-        self.assertEqual(worker.storage_paused, "CloudX 返回鉴权失败（需要重新登录），转存与整理已暂停；"
+        self.assertEqual(worker.storage_paused, "CloudX 返回鉴权失败（需要重新登录），转存已暂停；"
                                                 "请在 CloudX 控制台重新授权，恢复后自动继续")
 
     async def test_auth_failure_pauses_storage_without_consuming_retries(self):
@@ -331,17 +331,17 @@ class TestStorageBusy(PipelineCase):
 
     async def test_stale_cooldown_alert_is_cleared_on_start(self):
         # 上次冷却期间重启、冷却没有存下来：告警一直显示生效中，下次真的触发风控也不会再提醒
-        self.store.raise_alert(P115Storage.cooldown_alert_key, "115 触发风控，转存与整理暂停到 20:19", ["console"])
+        self.store.raise_alert(P115Storage.cooldown_alert_key, "115 触发风控，转存暂停到 20:19", ["console"])
         from reelay.providers.storage import auth115
         self.worker_for(auth115.CredentialStore()).check_cooldown()
         self.assertEqual(self.store.active_alerts(), [])
         recovered = [json.loads(r[0])["text"] for r in self.store._conn.execute(
             "SELECT snapshot FROM outbox WHERE event='recovered'")]
-        self.assertEqual(recovered, ["✅ 115 风控冷却结束，转存与整理继续执行"])
+        self.assertEqual(recovered, ["✅ 115 风控冷却结束，转存继续执行"])
 
 
 class TestTaskInterval(PipelineCase):
-    """p115.task_interval_sec：相邻两个任务开始转存/整理至少隔几秒，所有并发共用。"""
+    """p115.task_interval_sec：相邻两个任务开始转存至少隔几秒，所有并发共用。"""
 
     def queued(self, n=1):
         tasks = []

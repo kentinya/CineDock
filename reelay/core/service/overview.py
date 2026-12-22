@@ -1,53 +1,22 @@
 """检片台：运行概况、连接状态、任务列表与任务详情。"""
 from __future__ import annotations
 
-import asyncio
 import time
 import logging
 from typing import Any
 
 
 from ... import __version__
-from .. import runtime, secret_store, upgrade, versions
+from .. import runtime, secret_store
 from ..contracts import PipelineContext, TaskState
 from ..media import multi_season
-from .base import ConflictError, NotFoundError, ServiceBase
+from .base import NotFoundError, ServiceBase
 
 log = logging.getLogger("reelay.service")
 
 
 class OverviewMixin(ServiceBase):
     """运行概况与任务查询。"""
-
-    async def update_status(self, *, force: bool = False) -> dict[str, Any]:
-        """检查更新的结果，附源码部署能否一键升级与升级进度（见 core/upgrade.py）。
-
-        检查由提供 ``update_status`` 能力的扩展完成（内置的是 update_check 插件）；没有扩展提供
-        （插件关掉或被移除）时不联网，``enabled`` 为 false、``available`` 恒为 false。"""
-        self.pipeline.reload_config()
-        steps = await asyncio.to_thread(upgrade.status, self.store, self.config_path.parent)
-        # 查询在作用域里进行（代理设置随配置读取）；作用域会带进工作线程
-        result = await asyncio.to_thread(self.pipeline.query, "update_status", force=force)
-        if result is None:
-            return {"enabled": False, "current": __version__, "latest": None, "available": False, "url": "",
-                    "notes": "", "published_at": None, "checked_at": None, "error": None,
-                    "pinned": versions.pinned_version(), "docker": versions.in_docker(), "upgrade": steps}
-        return {**result, "enabled": True, "upgrade": steps}
-
-    async def start_upgrade(self) -> dict[str, Any]:
-        """源码部署升级到已查到的最新正式版，在后台执行；Docker 部署与不满足条件时说明原因。"""
-        self.pipeline.reload_config()
-        latest = self.pipeline.query("update_cached")  # 只读上次的结果，不联网
-        if latest is None:
-            raise ConflictError("版本更新检查已关闭")
-        if not latest["available"]:
-            raise ConflictError("没有可升级的新版本")
-        try:
-            with self.pipeline.scope(self.pipeline.cfg):  # 读取 GitHub 的代理设置
-                await asyncio.to_thread(upgrade.start, self.store, latest["latest"], data_dir=self.config_path.parent)
-        except upgrade.UpgradeError as exc:
-            raise ConflictError(str(exc)) from None
-        return await self.update_status()
 
     def dashboard(self) -> dict[str, Any]:
         counts = self.store.counts_by_state()
@@ -111,10 +80,6 @@ class OverviewMixin(ServiceBase):
                 "configured": bool(secret_store.get("telegram_api_id") and secret_store.get("telegram_api_hash")),
                 "label": "Telegram 监听",
             },
-            "control_bot": {
-                "configured": bool(secret_store.get("control_bot_token") and self.pipeline.cfg["telegram"]["owner_id"]),
-                "label": "控制 Bot",
-            },
             storage_key: storage_entry,
             "llm": {
                 "configured": bool(secret_store.get("llm_api_key")),
@@ -152,11 +117,6 @@ class OverviewMixin(ServiceBase):
             item["episode_pairs"] = multi_season(item["episode_pairs"])
         return items
 
-    def explanation(self, task_id: str, state: str | None = None) -> dict | None:
-        """失败解释扩展写下的原因与建议操作（见 plugins/failure_explainer/）；与任务当前状态不符的旧解释不返回。"""
-        found = self.pipeline.query("task_explanation", task_id)
-        return found if found and (state is None or found.get("state") == state) else None
-
     def _auto_target(self, ctx: PipelineContext | None, *, paths: dict[str, str] | None = None) -> dict[str, str | None]:
         """待审批任务不改目录时的去向：auto_dir 是「别名/分类」，auto_path 是网盘真实路径（未知时为 None）。"""
         if not ctx:
@@ -172,6 +132,4 @@ class OverviewMixin(ServiceBase):
         ctx = self.store.get_task(task_id)
         record["actions"] = self.task_actions(ctx)
         record.update(self._auto_target(ctx if record["state"] == TaskState.PENDING_APPROVAL.value else None))
-        if record["state"] in (TaskState.FAILED.value, TaskState.NEED_MANUAL.value):
-            record["explanation"] = self.explanation(task_id, record["state"])
         return record

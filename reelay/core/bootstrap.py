@@ -21,4 +21,4 @@ def open_service(data_dir: str | Path | None = None) -> ManagementService:
     registry = discover()
     registry.validate_config(cfg)
     store = Store(str(data / paths.DATABASE_NAME))
-    return ManagementService(store, Pipeline(registry, store, cfg), config_path=config_file)
+    return ManagementService(store, Pipeline(registry, store, cfg, require_inventory=True), config_path=config_file)

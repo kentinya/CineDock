@@ -33,7 +33,8 @@ class _Body(HTMLParser):
 
 def entries(source, body):
     import feedparser
-    feed = feedparser.parse(io.BytesIO(body))
+    # feedparser 默认过滤 HTML 中的 ed2k: 地址。原文只交给 _Body 提取文本与链接，不呈现 HTML。
+    feed = feedparser.parse(io.BytesIO(body), sanitize_html=False)
     if not feed.version or feed.bozo:
         raise ValueError("无法完整解析订阅")
     for entry in reversed(feed.entries):

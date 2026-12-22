@@ -5,8 +5,7 @@ import asyncio
 import types
 import unittest
 
-from reelay.core import messages
-from reelay.core.contracts import ParsedResource, PipelineContext, RawMessage, TaskState
+from reelay.core.contracts import ParsedResource, PipelineContext, RawMessage
 from reelay.core.parse_rules import parse_ed2k
 from reelay.providers.parser import RegexParser
 from reelay.providers.source import _extract_urls
@@ -78,21 +77,3 @@ class TestDescribeAndCards(unittest.TestCase):
         self.assertEqual((result["season"], result["episodes"], result["pairs"]), (None, [], []))
         self.assertEqual((result["resolution"], result["release"]["source"]), ("1080p", "web-dl"))
         self.assertEqual((parsed.season, parsed.episodes), (None, []))
-
-    def test_cards_say_it_goes_through_cloud_download(self):
-        ctx = context("消息")
-        ctx.parsed = self.resource(episodes=[177])
-        ctx.meta["share"] = {**describe_ed2k(ctx.parsed), "size_text": "1.3 GB"}
-        card = messages.approval_card(ctx)
-        self.assertIn("🖥 分辨率：2160p", card)
-        self.assertIn("📦 大小：1.3 GB", card)
-        self.assertIn("由 115 云下载", card)
-        ctx.state = TaskState.NEED_MANUAL
-        ctx.meta["storage"] = {"phase": "receiving", "manifest": {"files": []}}
-        self.assertEqual(messages.problem_reason(ctx)[0], "已交给 115 云下载，还没下完")
-        ctx.meta["storage"]["auto_recheck"] = {"gave_up": True, "result": "115 云下载还没完成：进度 40%"}
-        self.assertEqual(messages.problem_reason(ctx)[:2], ("115 云下载 24 小时内都没有下完", ["115 云下载还没完成：进度 40%"]))
-
-
-if __name__ == "__main__":
-    unittest.main()

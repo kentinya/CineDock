@@ -18,7 +18,7 @@ from reelay.core.store.health import HEARTBEAT_INTERVAL
 from reelay.core.store import DEDUP_EPISODE, DEDUP_MESSAGE, DEDUP_SHARE, Store, _dump_ctx, _load_ctx
 from reelay.providers.storage.selection import _select_video_items
 
-from tests.fakes import PipelineCase, deliver_all, message
+from tests.fakes import PipelineCase, message
 
 
 def add_dedup(store: Store, kind: str, key: str, task_id: str | None = None) -> None:
@@ -441,7 +441,6 @@ class TestStoreHousekeeping(unittest.TestCase):
         store.close()
 
 
-
 class TestHousekeeping(unittest.TestCase):
     def setUp(self):
         self.store = Store(":memory:")
@@ -460,18 +459,6 @@ class TestHousekeeping(unittest.TestCase):
         self.assertEqual(beat(1006.0, status="stopped"), 1006.0)  # 状态变化立即写入
         self.assertEqual(beat(1006.0 + HEARTBEAT_INTERVAL, status="stopped"), 1006.0 + HEARTBEAT_INTERVAL)
 
-    def test_stats_top_titles_follow_the_requested_window(self):
-        now = time.time()
-        for msg_id, title, age in (("1", "新剧", 0), ("2", "新剧", 0), ("3", "旧剧", 40 * 86400)):
-            ctx = PipelineContext(RawMessage("@b", msg_id, "x"))
-            ctx.parsed = ParsedResource(is_media=True, title=title)
-            ctx.state = TaskState.DONE
-            self.store.save_task(ctx)
-            with self.store._conn:
-                self.store._conn.execute("UPDATE tasks SET updated_at=? WHERE task_id=?", (now - age, ctx.task_id))
-        stats = self.store.task_stats(now - 30 * 86400)
-        self.assertEqual([(t["title"], t["count"], t["done"]) for t in stats["top_titles"]], [("新剧", 2, 2)])
-        self.assertEqual(len(stats["done_sizes"]), 0)
 
     def test_old_deliveries_are_pruned(self):
         now = time.time()
@@ -487,89 +474,6 @@ class TestHousekeeping(unittest.TestCase):
         self.assertEqual(removed, 3)
         left = {json.loads(row["snapshot"])["key"] for row in self.store._conn.execute("SELECT snapshot FROM outbox")}
         self.assertEqual(left, {"recent-done", "recent-failed", "old-pending"})  # 还没投递的不清理
-
-
-
-class TestReadCache(unittest.TestCase):
-    """媒体库与已入库汇总是全表扫描：库没有变化时复用上一次的结果，任何写入（含其他进程）都使缓存失效。"""
-
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.path = Path(self.temp.name) / "reelay.db"
-        self.store = Store(self.path)
-        self.addCleanup(self.temp.cleanup)
-        self.addCleanup(self.store.close)
-
-    def done(self, store, msg_id, title, episodes=(1,)):
-        from tests.fakes import done_task
-        return done_task(store, msg_id, title=title, episodes=episodes, tmdbid=100 + len(title))
-
-    def counting(self, name):
-        original = getattr(Store, name)
-        return patch.object(Store, name, autospec=True, side_effect=original)
-
-    def test_unchanged_library_is_computed_once(self):
-        self.done(self.store, "m1", "剧甲")
-        with self.counting("_load_done_snapshots") as load:
-            first = self.store.done_snapshots()
-            self.assertIs(self.store.done_snapshots(), first)
-            self.assertEqual(load.call_count, 1)
-            self.store.done_snapshots(query="剧")  # 不同的查询各自缓存
-            self.assertEqual(load.call_count, 2)
-
-    def test_own_writes_invalidate_the_cache(self):
-        self.done(self.store, "m1", "剧甲")
-        self.assertEqual([s["parsed"]["title"] for s in self.store.done_snapshots()], ["剧甲"])
-        series = self.store.stored_series()
-        self.done(self.store, "m2", "剧乙", episodes=(1, 2))
-        self.assertEqual({s["parsed"]["title"] for s in self.store.done_snapshots()}, {"剧甲", "剧乙"})
-        self.assertEqual(len(self.store.stored_series()), len(series) + 1)
-
-    def test_commits_from_another_process_invalidate_the_cache(self):
-        """Web 与 Worker 是两个进程各开一个连接：Worker 入库后 Web 的缓存必须失效。"""
-        worker_store = Store(self.path)
-        self.addCleanup(worker_store.close)
-        self.assertEqual(self.store.done_snapshots(), [])
-        self.assertEqual(self.store.stored_series(), [])
-        self.done(worker_store, "m1", "剧甲")
-        self.assertEqual([s["parsed"]["title"] for s in self.store.done_snapshots()], ["剧甲"])
-        self.assertEqual([e["name"] for e in self.store.stored_series()], ["剧甲"])
-
-    def test_plugins_get_a_copy_of_the_stored_series(self):
-        from reelay.core.runtime import Services
-        self.done(self.store, "m1", "剧甲", episodes=(1, 2))
-        services = Services.__new__(Services)
-        services.store = self.store
-        mine = services.stored_series()
-        mine[0]["episodes"].add(99)  # 插件改了自己拿到的汇总
-        mine.clear()
-        self.assertEqual(self.store.stored_series()[0]["episodes"], {1, 2})
-
-    def test_replaced_file_ids_follow_new_conflicts(self):
-        self.assertEqual(self.store.replaced_file_ids(), frozenset())
-        ctx = self.done(self.store, "m1", "剧甲")
-        ctx.ns("organize")["conflicts"] = [{"action": "replace", "existing_id": "7"}]
-        self.store.save_task(ctx)
-        self.assertEqual(self.store.replaced_file_ids(), {"7"})
-
-    def test_projected_snapshots_group_exactly_like_full_snapshots(self):
-        """只读汇总用到的字段（省掉轨迹、原文等大字段）；结果必须与读完整快照时完全一致。"""
-        from reelay.core import library
-        for i, (title, eps) in enumerate((("剧甲", (1, 2)), ("剧乙", (3,)))):
-            ctx = self.done(self.store, f"m{i}", title, episodes=eps)
-            ctx.ns("storage").update(landed=[{"id": f"f{i}", "name": "a.mkv", "size": 1024 ** 3}],
-                                     manifest={"pairs": [[1, e] for e in eps]})
-            ctx.ns("organize")["plan"] = [{"src_id": f"f{i}", "target_dir": title, "target_name": "a.mkv"}]
-            ctx.log("很长的轨迹" * 50)
-            self.store.save_task(ctx)
-        full = []
-        for row in self.store._conn.execute("SELECT snapshot, updated_at FROM tasks WHERE state='done'"):
-            snap = json.loads(row["snapshot"])
-            snap["updated_at"] = row["updated_at"]
-            full.append(snap)
-        full.sort(key=lambda snap: -snap["updated_at"])
-        self.assertEqual(library.group_library(self.store.done_snapshots()), library.group_library(full))
-        self.assertTrue(all("trail" not in snap for snap in self.store.done_snapshots()))  # 确实没有读大字段
 
 
 class TestAlertsWaitForTelegram(PipelineCase):
@@ -592,28 +496,6 @@ class TestAlertsWaitForTelegram(PipelineCase):
             self.store._conn.execute("UPDATE outbox SET created_at=? WHERE id=?", (time.time() - 86401, alert))
         self.store.finish_delivery(alert, error="ConnectionError")
         self.assertEqual(self.rows()[0]["status"], "failed")
-
-    async def test_late_alert_is_marked_and_sent_before_the_recovery(self):
-        sent = []
-
-        async def sender(**kwargs):
-            sent.append(kwargs["text"])
-
-        pipeline = self.pipeline(registry=discover())
-        console = pipeline.reg.get_provider("notify", "console")
-        console.configure(sender=sender)
-        self.addCleanup(console.configure)
-        self.store.raise_alert("source", "连不上 Telegram", ["console"])
-        with self.store._conn:  # 断线时发出的告警，13 分钟后才连上
-            self.store._conn.execute("UPDATE outbox SET created_at=created_at-780")
-        self.store.clear_alert("source", "已恢复连接，断开了约 13 分钟", ["console"])
-        await deliver_all(pipeline)
-        self.assertEqual(len(sent), 2)
-        self.assertTrue(sent[0].startswith("⚠️ 连不上 Telegram\n（") and sent[0].endswith("发生，当时发不出，恢复后补发）"))
-        self.assertEqual(sent[1], "✅ 已恢复连接，断开了约 13 分钟")
-        self.store.raise_alert("source", "又断了", ["console"])  # 及时送达的告警不加说明
-        await deliver_all(pipeline)
-        self.assertEqual(sent[-1], "⚠️ 又断了")
 
 class TestWorkIdentity(unittest.TestCase):
     """内容级去重按作品区分：同名的不同作品（如翻拍剧）不会互相当成已入库。"""
@@ -673,7 +555,6 @@ class TestWorkIdentity(unittest.TestCase):
                 store.close()
 
 
-
 class TestRetention(unittest.TestCase):
     def setUp(self):
         self.store = Store(":memory:")
@@ -704,16 +585,13 @@ class TestRetention(unittest.TestCase):
         self.assertFalse(self.store.accept_task(message(msg_id="1")))
 
     def test_orphans_are_pruned_but_live_records_stay(self):
-        live, gone = message(msg_id="live"), message(msg_id="gone")
+        live = message(msg_id="live")
         self.store.save_task(live)
         self.store.web_session_add("fresh", time.time() + 3600)
         with self.store._conn:
             self.store._conn.execute("INSERT INTO web_sessions VALUES ('old', ?)", (time.time() - 10,))
-            self.store._conn.execute("INSERT INTO bot_cards VALUES ('1', 1, ?, ?)", (live.task_id, time.time()))
-            self.store._conn.execute("INSERT INTO bot_cards VALUES ('1', 2, ?, ?)", (gone.task_id, time.time()))  # 任务已不在
-        self.assertEqual(self.store.prune_orphans(), 2)
+        self.assertEqual(self.store.prune_orphans(), 1)
         self.assertEqual([r[0] for r in self.store._conn.execute("SELECT token_hash FROM web_sessions")], ["fresh"])
-        self.assertEqual([r[0] for r in self.store._conn.execute("SELECT message_id FROM bot_cards")], [1])
 
     def test_finished_delivery_drops_its_snapshot(self):
         rows = {}

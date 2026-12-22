@@ -60,16 +60,6 @@ class FakeOpenClient:
             raise FakeOpenClient.fail
         return {"file_id": 777, "file_name": payload["file_name"]}
 
-    def fs_rename_open(self, payload):
-        FakeOpenClient.calls.append(("rename", payload))
-        if FakeOpenClient.fail:
-            raise FakeOpenClient.fail
-
-    def fs_move_open(self, payload, pid=0):
-        FakeOpenClient.calls.append(("move", payload))
-        if FakeOpenClient.fail:
-            raise FakeOpenClient.fail
-
     def fs_delete_open(self, payload):
         FakeOpenClient.calls.append(("delete", list(payload)))
         if FakeOpenClient.fail:
@@ -96,19 +86,11 @@ class FakeCookieClient:
     def __init__(self, cookies):
         self.cookies = cookies
         self.mkdirs: list[dict] = []
-        self.renames: list = []
-        self.moves: list = []
         self.deletes: list = []
 
     def fs_mkdir(self, payload):
         self.mkdirs.append(payload)
         return {"file_id": 999, "state": True}
-
-    def fs_rename(self, payload):
-        self.renames.append(payload)
-
-    def fs_move(self, payload, pid=None):
-        self.moves.append((payload, pid))
 
     def fs_delete(self, payload):
         self.deletes.append(list(payload))
@@ -224,10 +206,6 @@ class TestCredentialStore(unittest.TestCase):
         self.assertEqual(made["id"], 999)
         self.assertEqual(cookie.mkdirs, [{"cname": "x", "pid": 1}])
 
-        self.store.rename(5, "n.mkv")
-        self.assertEqual(cookie.renames, [(5, "n.mkv")])
-        self.store.move(5, 9)
-        self.assertEqual(cookie.moves, [(5, 9)])
         self.store.delete([5])
         self.assertEqual(cookie.deletes, [[5]])
 
@@ -236,12 +214,8 @@ class TestCredentialStore(unittest.TestCase):
         self.assertFalse(self.store.has_oauth)
         made = self.store.mkdir(1, "y")
         self.assertEqual(made["id"], 999)
-        self.store.rename(1, "a.mkv")
-        self.store.move(1, 2)
         self.store.delete([1])
         self.assertEqual(len(cookie.mkdirs), 1)
-        self.assertEqual(len(cookie.renames), 1)
-        self.assertEqual(len(cookie.moves), 1)
         self.assertEqual(len(cookie.deletes), 1)
 
     def test_auth_error_codes_match_whole_numbers(self):
@@ -364,10 +338,6 @@ class TestCredentialStore(unittest.TestCase):
     def test_write_without_any_credential_raises(self):
         with self.assertRaises(RuntimeError):
             self.store.mkdir(1, "z")
-        with self.assertRaises(RuntimeError):
-            self.store.rename(1, "z")
-        with self.assertRaises(RuntimeError):
-            self.store.move(1, 2)
         with self.assertRaises(RuntimeError):
             self.store.delete([1])
 
@@ -741,11 +711,11 @@ class TestCredentialStoreFailures(unittest.TestCase):
 
                 def refused(payload, failure=failure):
                     raise failure
-                open_client.fs_rename_open = refused
+                open_client.fs_mkdir_open = refused
                 open_client.fs_files_open = refused
-                cookie.renames.clear()
-                self.store.rename(5, "n.mkv")
-                self.assertEqual(cookie.renames, [(5, "n.mkv")])
+                cookie.mkdirs.clear()
+                self.store.mkdir(5, "x")
+                self.assertEqual(cookie.mkdirs, [{"cname": "x", "pid": 5}])
                 self.assertEqual(self.store.ping_oauth(force=True), probed)
 
     def test_oauth_refusals_with_state_zero(self):
@@ -760,49 +730,45 @@ class TestCredentialStoreFailures(unittest.TestCase):
                                                   "message": "删除[x]操作尚未执行完成，请稍后再试！"}
         with self.assertRaises(StorageBusy):
             self.store.delete([5])
+        cookie.mkdirs.clear()
         # 风控（请验证账号）：请求治理在这一次就抛 StorageBusy，没有执行，不改走 cookie，冷却结束再试
-        open_client.fs_move_open = lambda payload: self.store._governed(
+        open_client.fs_mkdir_open = lambda payload: self.store._governed(
             "open", lambda: {"state": 0, "code": 911, "message": "请验证账号"})
         with self.assertRaises(StorageBusy):
-            self.store.move(5, 9)
+            self.store.mkdir(5, "x")
         self.store._cooldown_until = 0.0
-        # 要改名的文件已不存在：FileNotFoundError（整理据此重建目录再试）
-        open_client.fs_rename_open = lambda payload: {"state": 0, "code": 20018, "message": "文件不存在或已删除。"}
+        # 父目录不存在时报告 FileNotFoundError
+        open_client.fs_mkdir_open = lambda payload: {"state": 0, "code": 20018, "message": "文件不存在或已删除。"}
         with self.assertRaises(WriteTargetMissing) as caught:
-            self.store.rename(5, "n.mkv")
+            self.store.mkdir(5, "x")
         self.assertIsInstance(caught.exception, FileNotFoundError)
-        self.assertEqual((cookie.deletes, cookie.moves, cookie.renames), ([], [], []))
+        self.assertEqual(cookie.deletes, [])
         # 其余明确拒绝：WriteRejected，不改走 cookie
-        open_client.fs_rename_open = lambda payload: {"state": 0, "code": 20003, "message": "文件名不能包含特殊字符"}
+        open_client.fs_mkdir_open = lambda payload: {"state": 0, "code": 20003, "message": "文件名不能包含特殊字符"}
         with self.assertRaises(WriteRejected):
-            self.store.rename(5, "n.mkv")
-        self.assertEqual(cookie.renames, [])
+            self.store.mkdir(5, "x")
+        self.assertEqual(cookie.mkdirs, [])
 
     def test_oauth_writes_not_executed_fall_back_to_cookie(self):
         cookie, open_client = self.install()
         for failure in (HTTP_401, connect_refused(), ConnectTimeoutError("connect timed out"),
                         sdk_error({"state": 0, "errno": 40140125, "error": "access_token 无效"})):
             with self.subTest(failure=type(failure).__name__):
-                cookie.renames.clear()
+                cookie.mkdirs.clear()
                 FakeOpenClient.fail = failure
-                self.store.rename(5, "n.mkv")
-                self.assertEqual(cookie.renames, [(5, "n.mkv")])
+                self.store.mkdir(5, "x")
+                self.assertEqual(cookie.mkdirs, [{"cname": "x", "pid": 5}])
         FakeOpenClient.fail = ReadTimeoutError(None, "/open/ufile/update", "read timed out")  # 已发出、结果不明
-        cookie.renames.clear()
-        with self.assertRaises(ReadTimeoutError):
-            self.store.rename(5, "n.mkv")
-        self.assertEqual(cookie.renames, [])
+        cookie.mkdirs.clear()
+        with self.assertRaises(MkdirUnresolved):
+            self.store.mkdir(5, "x")
+        self.assertEqual(cookie.mkdirs, [])
 
     def test_missing_parent_or_target_is_file_not_found(self):
         cookie, _ = self.install(oauth=False)
         cookie.fs_mkdir = lambda payload: {"state": False, "errno": 20009, "error": "父目录不存在。"}
         with self.assertRaises(FileNotFoundError):
             self.store.mkdir(1, "Season 01")
-        cookie.fs_move = lambda payload, pid=None: (_ for _ in ()).throw(
-            sdk_error({"state": False, "errno": 20009, "error": "父目录不存在。"}))
-        with self.assertRaises(WriteTargetMissing):
-            self.store.move(5, 9)
-
     def test_mkdir_never_takes_the_root_or_the_parent_as_the_new_directory(self):
         cookie, open_client = self.install()
         unusable = {

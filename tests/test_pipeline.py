@@ -21,8 +21,7 @@ from reelay.core.registry import Registry, discover
 from reelay.core.service import ManagementService
 from reelay.core.store import Store
 from reelay.core.worker import Worker
-from reelay.providers.decision import DefaultDecision, LLMDecision
-from reelay.providers.notify import ConsoleNotify
+from reelay.providers.decision import DefaultDecision
 from reelay.providers.parser import LLMParser, RegexParser
 from reelay.providers.source import TelegramUserbotSource
 
@@ -116,78 +115,11 @@ class TestPipeline(unittest.IsolatedAsyncioTestCase):
         await ingest(pipeline, ctx)
         self.assertEqual(ctx.state, TaskState.PENDING_APPROVAL)
 
-    async def test_natural_preferences_only_decide_whether_to_save_and_respect_manual(self):
-        provider = LLMDecision()
-        cfg = normalize_config({})
-        for mode, expected in (("auto", Decision.SAVE), ("manual", Decision.ASK)):
-            ctx = context()
-            ctx.parsed = ParsedResource(**movie(), share_code="actual")
-            ctx.source_rule = {"preferences": "只收 4K，存入动漫", "approval_mode": mode}
-            provider._client = FakeAI({"decision": "save", "reason": "匹配偏好"})
-            with runtime.scope(cfg):
-                self.assertEqual(await provider.decide(ctx), expected)
-            self.assertIsNone(ctx.save_dir_alias)  # 保存位置按「保存到」与二级分类，偏好里写了目录也不改
-        request = provider._client.calls[0]
-        self.assertEqual(set(request["response_format"]["json_schema"]["schema"]["properties"]), {"decision", "reason"})
-        self.assertNotIn("allowed_dirs", request["messages"][1]["content"])
-        provider._client = FakeAI({"decision": "save", "save_to": "动漫", "reason": ""})  # 多出字段：格式无效
-        with runtime.scope(cfg):
-            self.assertEqual(await provider.decide(ctx), Decision.ASK)
-        self.assertIsNone(ctx.save_dir_alias)
-        ctx.parsed.is_ad = True
-        provider._client.calls.clear()
-        with runtime.scope(cfg):
-            self.assertEqual(await provider.decide(ctx), Decision.SKIP)
-        self.assertEqual(provider._client.calls, [])
 
-    async def test_natural_preferences_unavailable_cannot_auto_save(self):
-        provider = LLMDecision()
-        provider._client = None
-        ctx = context()
-        ctx.parsed = ParsedResource(**movie(), share_code="actual")
-        ctx.source_rule = {"preferences": "只收动漫", "approval_mode": "auto"}
-        self.assertEqual(await provider.decide(ctx), Decision.ASK)
-
-    async def test_source_forward_overrides_and_silent_success(self):
-        sent = []
-        async def send(**kwargs):
-            sent.append(kwargs)
-        provider = ConsoleNotify()
-        provider.configure(sender=send)
-        pipeline = Pipeline(self.registry(), self.store(), {
-            "forward": {"enabled": True, "target": "global", "template": "{title}"},
-            "sources": [{"bot": "@test", "forward": {"target": "local"}},
-                        {"bot": "@off", "forward": {"enabled": False}}],
-        })
-        ctx = context()
-        ctx.parsed = ParsedResource(**movie())
-        ctx.source_rule = pipeline.rule_for("@TEST")
-        await provider.notify(ctx, "identified")
-        self.assertEqual(sent[-1]["chat"], "local")
-        ctx.source_rule = pipeline.rule_for("@off")
-        await provider.notify(ctx, "identified")
-        self.assertEqual(len(sent), 1)
-        await provider.notify(ctx, "organize_failed")
-        self.assertEqual(len(sent), 2)
-
-    def test_confirmation_modes_and_bot_notify_are_validated(self):
-        base = {"save_dirs": {"默认": "1"}}
-        cfg = normalize_config({**base, "sources": [{"bot": "@a", "approval_mode": "auto", "bot_notify": False}]})
-        self.assertEqual((cfg["defaults"]["approval_mode"], cfg["defaults"]["bot_notify"]), ("manual", True))
-        for defaults in ({"approval_mode": "default_pass"}, {"bot_notify": "off"}):
-            with self.subTest(defaults), self.assertRaises(ValueError):
-                normalize_config({**base, "defaults": defaults})
-
-    async def test_bot_notify_off_skips_cards_and_saved_but_not_problems(self):
-        pipeline = Pipeline(self.registry(), self.store(), {})
-        ctx = context()
-        ctx.source_rule = {"approval_mode": "auto", "bot_notify": False}
-        pipeline.store.save_task(ctx)
-        await pipeline.notify_all(ctx, "saved")
-        await pipeline.notify_all(ctx, "pending_approval")
-        self.assertEqual(pipeline.store.delivery_counts(), {})
-        await pipeline.notify_all(ctx, "transfer_uncertain")
-        self.assertEqual(pipeline.store.delivery_counts(), {"pending": 1})
+    def test_confirmation_modes_are_validated(self):
+        self.assertEqual(normalize_config({})["defaults"]["approval_mode"], "manual")
+        with self.assertRaises(ValueError):
+            normalize_config({"defaults": {"approval_mode": "default_pass"}})
 
     async def test_each_pipeline_has_its_own_coroutine_config(self):
         class Hook:
@@ -246,7 +178,7 @@ class TestPipeline(unittest.IsolatedAsyncioTestCase):
         path = Path(self.temp.name) / "config.yaml"
         pipeline = Pipeline(self.registry(), self.store(), {})
         service = ManagementService(pipeline.store, pipeline, config_path=str(path))
-        bad = [{"defaults": {"approval_mode": "wat"}}, {"forward": {"enabled": "false"}},
+        bad = [{"defaults": {"approval_mode": "wat"}}, {"defaults": {"confidence_threshold": 2}},
                {"defaults": {"confidence_threshold": 2}}, {"defaults": {"parser": "missing"}},
                {"plugins": {"missing": {"enabled": False}}}, {"defaults": {"filters": {"must_have": "115"}}},
                {"sources": ["wrong"]}]
@@ -258,10 +190,10 @@ class TestPipeline(unittest.IsolatedAsyncioTestCase):
     async def test_default_config_does_not_share_mutable_nested_objects(self):
         a = normalize_config({})
         a["defaults"]["parser"] = "changed"
-        a["plugins"]["organizer"]["naming"]["tv"] = "changed"
+        a["llm"]["model"] = "changed"
         b = normalize_config({})
         self.assertEqual(b["defaults"]["parser"], "llm")
-        self.assertNotEqual(b["plugins"]["organizer"]["naming"]["tv"], "changed")
+        self.assertNotEqual(b["llm"]["model"], "changed")
         path = Path(self.temp.name) / "bad.yaml"
         path.write_text("[broken")
         with self.assertRaises(ValueError):
@@ -278,11 +210,6 @@ class TestPipeline(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 service.patch_parsed(ctx.task_id, patch_value)
         self.assertEqual(pipeline.store.get_task(ctx.task_id).parsed.year, 2026)
-        preview = pipeline.reg.action("organizer", "preview_plan")
-        for payload in ({"parsed": {"season": "one"}, "landed": []}, {"parsed": movie(), "landed": "a.mkv"}):
-            with self.subTest(payload=payload), self.assertRaises(ValueError):
-                preview(payload)
-
     async def test_plugins_can_be_disabled_per_task_without_dropping_registered_instances(self):
         class Hook:
             name, stage, order = "test", "after_parse", 1
@@ -440,7 +367,7 @@ class TestPipeline(unittest.IsolatedAsyncioTestCase):
         reg.add_provider("storage", a)
         reg.add_provider("storage", b)
         cfg = {"defaults": {"storage": "a", "parser": "regex", "approval_mode": "auto"},
-               "plugins": {"organizer": {"enabled": False}}, "providers": {"notify": []}}
+               "providers": {"notify": []}}
         pipeline = Pipeline(reg, self.store(), cfg)
         ctx = context()
         await ingest(pipeline, ctx)
@@ -729,9 +656,8 @@ class TestConfidence(PipelineCase):
         parser = LLMParser()
         parser._client = FakeAI(media(year=None))
         registry.add_provider("parser", parser)
-        from reelay.providers.decision import DefaultDecision, SubscriptionDecision
+        from reelay.providers.decision import DefaultDecision
         registry.add_provider("decision", DefaultDecision())
-        registry.add_provider("decision", SubscriptionDecision())  # 默认决策
         pipeline = self.pipeline({"save_dirs": {"默认": "1"},
                                   "defaults": {"save_to": "默认", "approval_mode": "auto",
                                                "confidence_threshold": 0.8}}, registry)
@@ -845,34 +771,16 @@ class TestManualDirectoryChoice(PipelineCase):
     async def approve_and_route(self, task_id, alias=None):
         await self.service.approve(task_id, save_dir_alias=alias)
         ctx = self.store.get_task(task_id)
-        self.assertTrue(await self.pl.run_hooks("before_save", ctx))
+        self.pl._resolve_directory(ctx, storage=self.registry.get_provider("storage", "p115"), provider_name="p115")
         return ctx
-
-    async def test_inbox_and_approval_card_show_the_category_target(self):
-        task_id = await self.pending()
-        item = self.service.inbox()["items"][0]
-        self.assertEqual((item["save_dir_alias"], item["auto_dir"]), (None, "剧集/国产剧集"))
-        self.assertEqual(self.service.get_task(task_id)["auto_dir"], "剧集/国产剧集")
-        sent = []
-
-        async def sender(**kwargs):
-            sent.append(kwargs["text"])
-
-        console = ConsoleNotify()
-        console.configure(sender=sender)
-        await console.notify(self.store.get_task(task_id), "pending_approval")
-        self.assertIn("📂 存到：<code>剧集/国产剧集</code>", sent[0])
 
     async def test_targets_show_real_drive_paths_once_recorded(self):
         self.store.state_set("kernel", "save_dir_paths", {
             "测试": {"cid": "3", "path": "/测试"}, "剧集": {"cid": "2", "path": "/测试/剧集"},
             "电影": {"cid": "999", "path": "/旧位置/电影"}})  # CID 已改的记录不用
         task_id = await self.pending()
-        body = self.service.inbox()
-        self.assertEqual(body["save_dir_paths"], {"测试": "/测试", "剧集": "/测试/剧集"})
-        self.assertEqual((body["items"][0]["auto_dir"], body["items"][0]["auto_path"]), ("剧集/国产剧集", "/测试/剧集/国产剧集"))
-        self.assertEqual(self.service.get_task(task_id)["auto_path"], "/测试/剧集/国产剧集")
-        self.assertEqual(self.store.get_task(task_id).meta["library"]["preview"], "/测试/剧集/国产剧集")
+        self.assertEqual(self.pl.dir_paths(), {"测试": "/测试", "剧集": "/测试/剧集"})
+        self.assertEqual(self.service.get_task(task_id)["auto_path"], "/测试")
         self.assertEqual(self.pl.display_target("测试/其他/综艺节目"), "/测试/其他/综艺节目")
         self.assertEqual((self.pl.display_target("测试"), self.pl.display_target("电影/欧美电影")), ("/测试", "电影/欧美电影"))
 
@@ -900,20 +808,13 @@ class TestManualDirectoryChoice(PipelineCase):
         self.assertEqual(pipeline.dir_paths(), {"剧集": "/测试/剧集", "测试": "/测试", "电影": "/测试/电影"})
         self.assertEqual(worker._dir_paths_revision, pipeline.revision)
 
-    async def test_approval_without_choice_follows_category(self):
+    async def test_approval_without_choice_follows_source(self):
         ctx = await self.approve_and_route(await self.pending())
-        self.assertEqual(ctx.save_dir_alias, "剧集")
-        self.assertEqual(ctx.meta["library"]["relative_category"], "国产剧集")
-
-    async def test_manual_choice_wins_and_skips_category_subfolder(self):
-        ctx = await self.approve_and_route(await self.pending(), "测试")
         self.assertEqual(ctx.save_dir_alias, "测试")
-        self.assertNotIn("relative_category", ctx.meta["library"])
-        self.assertTrue(any("手动指定目录「测试」" in line for line in ctx.trail))
 
-    async def test_manual_choice_matching_category_root_keeps_subfolder(self):
+    async def test_manual_choice_wins(self):
         ctx = await self.approve_and_route(await self.pending(), "剧集")
-        self.assertEqual((ctx.save_dir_alias, ctx.meta["library"]["relative_category"]), ("剧集", "国产剧集"))
+        self.assertEqual((ctx.save_dir_alias, ctx.save_dir_cid), ("剧集", "2"))
 
     async def test_llm_calls_are_reported_to_connection_status(self):
         await self.pending()
@@ -968,31 +869,10 @@ class TestRefreshMetadataAfterTmdbConfigured(PipelineCase):
         self.assertEqual((fields["original_title"], fields["overview"], fields["rating"], fields["languages"], fields["cast"]),
                          ("Mei Ren Yu", "古装爱情剧。", 7.9, ["国语"], ["甲", "乙"]))
         self.assertTrue(ctx.meta["confidence"]["checks"]["tmdb"])
-        self.assertEqual(ctx.meta["library"]["preview"], "剧集/国产剧集")
+        self.assertEqual(ctx.meta["library"]["preview"], "默认")
         self.assertTrue(any("补跑元数据补全" in line for line in ctx.trail))
         self.assertEqual(self.updated_at(task_id), before)  # 审批超时不重新计时
 
-    async def test_ignored_work_skips_later_messages_and_pending_copies(self):
-        from reelay.core.service import ManagementService
-        service = ManagementService(self.store, self.pl, config_path=str(self.root / "c.yaml"))
-        await service.save_config(dict(self.pl.cfg))
-        first, second = self.task("美人余", msg_id="1"), self.task("美人余", msg_id="2")
-        with patch.object(tmdb, "best_match", return_value=(self.HIT, [self.HIT])):
-            await self.pl.refresh_metadata()
-            result = await service.ignore_work(first)
-            work = {"id": result["work"]["id"], "title": "美人余", "tmdbid": 294446, "kind": "tv"}
-            self.assertEqual(result["work"], work)
-            self.assertEqual(sorted(result["rejected"]), sorted([first, second]))  # 待审批里同一部一并忽略
-            self.assertEqual(service.list_ignored_works()["items"], [work])
-            self.assertNotIn("ignored_works", service.get_config())  # 用户数据在数据库里，不改配置
-            await ingest(self.pl, message(msg_id="3"))  # 之后的消息：识别后直接忽略
-        later = next(c for row in self.store.list_tasks() if (c := self.store.get_task(row["task_id"])).raw.msg_id == "3")
-        self.assertEqual(later.state, TaskState.SKIPPED)
-        self.assertIn("你已设置不再接收《美人余》", "\n".join(later.trail))
-        await service.unignore_work({"title": "美人余", "tmdbid": 294446, "kind": "tv"})
-        self.assertEqual(service.list_ignored_works()["items"], [])
-        with self.assertRaises(ValueError):  # 不再是配置项
-            normalize_config({"save_dirs": {"默认": "1"}, "ignored_works": [{"title": "x"}]})
 
     async def test_unmatched_pending_task_is_capped_for_manual_review(self):
         task_id = self.task("星河彼岸的回声")
@@ -1077,7 +957,6 @@ class TestRefreshMetadataAfterTmdbConfigured(PipelineCase):
         match.assert_not_called()
 
 
-
 class TestConfigSnapshots(PipelineCase):
     def test_tasks_keep_the_config_they_were_received_with(self):
         registry = discover()
@@ -1097,7 +976,6 @@ class TestConfigSnapshots(PipelineCase):
         self.assertEqual(restarted.task_config(restored)["save_dirs"], {"默认": "1"})
         pipeline.apply_config(changed)  # 同一版本只存一份
         self.assertEqual(self.store._conn.execute("SELECT COUNT(*) FROM config_snapshots").fetchone()[0], 2)
-
 
 
 class TestConfigReload(PipelineCase):
