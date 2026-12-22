@@ -1,7 +1,7 @@
 {
-  "name": "Reelay · 网盘转存助手",
-  "short_name": "Reelay",
-  "description": "Telegram 资源识别、115 转存与媒体库整理",
+  "name": "Media Inbox 115",
+  "short_name": "Media Inbox",
+  "description": "Telegram 与 RSS 资源识别、Jellyfin 查重和 115 自动转存",
   "lang": "zh-CN",
   "start_url": "./",
   "scope": "./",

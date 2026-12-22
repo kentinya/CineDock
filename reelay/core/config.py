@@ -130,7 +130,17 @@ def ensure_config(path: str | Path | None = None) -> None:
     """首次启动时写出默认配置；已存在时不动。各入口程序启动时调用（主进程、Web、MCP、登录与评测工具）。"""
     target = Path(path or paths.CONFIG)
     if not target.exists():
-        write_config(target, normalize_config({}))
+        write_config(target, normalize_config({
+            "runtime": {"transfer_only": True},
+            "providers": {"notify": []},
+            "defaults": {"parser": "regex", "approval_mode": "auto", "decision": "default", "bot_notify": False},
+            "plugins": {
+                "jellyfin": {"enabled": True},
+                **{name: {"enabled": False} for name in (
+                    "organizer", "daily_report", "episode_tracker", "update_check", "failure_explainer",
+                )},
+            },
+        }))
 
 
 def load_env(path: str = ".env") -> None:
@@ -331,6 +341,8 @@ def _validate_services(cfg: dict) -> None:
     _number(telegram, "backfill_max_days", "telegram", 0, 365)
     _number(telegram, "alert_after_sec", "telegram", 10, 86400, integer=True)
     _number(cfg["runtime"], "concurrency", "runtime", 1, 20, integer=True)
+    if type(cfg["runtime"].get("transfer_only", False)) is not bool:
+        raise ValueError("runtime.transfer_only 必须为布尔值")
     retention = cfg["runtime"].get("task_retention_days")
     if type(retention) is not int or not (retention == 0 or 30 <= retention <= 3650):
         raise ValueError("runtime.task_retention_days 必须是 0（一直保留）或 30 到 3650 的整数")

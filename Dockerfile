@@ -11,9 +11,9 @@ RUN npm run typecheck && npm run build
 
 FROM python:3.12-slim-bookworm
 ARG PIP_INDEX_URL=https://pypi.org/simple
-LABEL org.opencontainers.image.source="https://github.com/Derrors/reelay" \
+LABEL org.opencontainers.image.title="Media Inbox 115" \
       org.opencontainers.image.licenses="MIT" \
-      org.opencontainers.image.description="Self-hosted Telegram → 115 auto transfer with AI parsing"
+      org.opencontainers.image.description="Telegram and RSS to 115 with Jellyfin deduplication"
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY pyproject.toml constraints.txt README.md LICENSE ./

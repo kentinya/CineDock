@@ -158,7 +158,9 @@ class SourceMixin(ServiceBase):
             raise ValueError("请先填写来源（Bot 或频道的用户名）")
         limit = max(1, min(int(limit), 20))
         source = self.store.health_status().get("source", {})
-        if source.get("status") == "connected" and not source.get("stale", True):
+        if bot.lower().startswith("rss:"):
+            problem = "RSS 仅使用已接收的条目"
+        elif source.get("status") == "connected" and not source.get("stale", True):
             fetch_id = self.store.request_source_fetch(bot, limit)
             deadline, problem = time.monotonic() + 25, "主进程没有及时响应"
             while time.monotonic() < deadline:

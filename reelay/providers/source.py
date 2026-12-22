@@ -47,7 +47,7 @@ class TelegramUserbotSource:
         self._connected_with: tuple | None = None  # 当前（上一次）连接用的设置，断开后的等待据此察觉设置改动
 
     def configure(self, targets: list[str]) -> None:
-        self._targets = [target.strip().lower() for target in targets]
+        self._targets = [target.strip().lower() for target in targets if not target.lower().startswith('rss:')]
 
     def bind_watermark(self, lookup: Callable[[str], int | None]) -> None:
         """注入「来源 → 已接收最大消息 ID」查询；未注入则不补拉。"""

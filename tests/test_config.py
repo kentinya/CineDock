@@ -132,7 +132,13 @@ class TestEnsureConfig(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "data" / "config.yaml"
             ensure_config(path)
-            self.assertEqual(load_config(path), normalize_config({}))
+            cfg = load_config(path)
+            self.assertTrue(cfg["runtime"]["transfer_only"])
+            self.assertTrue(cfg["plugins"]["jellyfin"]["enabled"])
+            self.assertFalse(cfg["plugins"]["organizer"]["enabled"])
+            self.assertFalse(cfg["plugins"]["update_check"]["enabled"])
+            self.assertEqual(cfg["providers"]["notify"], [])
+            discover().validate_config(cfg)
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
             path.write_text(render(normalize_config(SAMPLE)), encoding="utf-8")
             ensure_config(path)  # 已存在：不覆盖

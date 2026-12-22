@@ -1,12 +1,12 @@
-# 默认拉取 GitHub Actions 发布的镜像（ghcr.io/derrors/reelay，支持 amd64 / arm64）。
-# 固定版本：在 .env 里写 REELAY_VERSION=<版本号>（如 1.0.0，见 GitHub Releases）；不写时用 latest（最新正式版）。
-# 从源码构建：docker compose -f compose.yaml -f compose.build.yaml up -d --build
+# 使用当前仓库构建 web 和 worker。
 services:
   worker:
-    image: ghcr.io/derrors/reelay:${REELAY_VERSION:-latest}
+    image: media-inbox-115:local
+    pull_policy: never
+    build: .
     init: true
     restart: unless-stopped
-    # .env 只有部署参数，可以没有（见 .env.example）
+    # .env 包含 Jellyfin 凭据与 RSS 地址，不要公开。
     env_file:
       - path: .env
         required: false
@@ -26,7 +26,9 @@ services:
     stop_grace_period: 120s
 
   web:
-    image: ghcr.io/derrors/reelay:${REELAY_VERSION:-latest}
+    image: media-inbox-115:local
+    pull_policy: never
+    build: .
     init: true
     command: ["python", "-m", "reelay.web"]
     restart: unless-stopped

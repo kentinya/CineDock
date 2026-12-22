@@ -2,11 +2,11 @@
 
 用法::
 
-    python -m reelay.main --dry-run     # 模拟运行：样例消息 → 识别 → 审批 → 转存 → 整理，全在内存里
+    python -m reelay.main --dry-run     # 模拟运行：样例消息 → 识别 → 审批 → 转存 → 核验，全在内存里
     python -m reelay.main               # 正常运行：Telegram 监听 + Worker + 控制 Bot 长驻
 
 --dry-run 用内置默认配置、模拟消息源与内存网盘（见 ``providers/dryrun.py``），不读本机的配置与密钥，
-不访问网络，走的是与正常运行相同的识别、选集、核验与整理逻辑。
+不访问网络，走的是与正常运行相同的识别、选集与核验逻辑。
 
 运行文件都在 data/ 下（见 ``core/paths.py``）；配置与密钥在管理台修改。首次启动时写出默认配置。
 """
@@ -20,9 +20,9 @@ import os
 import sys
 import time
 
-from .core import logsetup, messages, upgrade
+from .core import logsetup, messages, paths, upgrade
 from .core.bootstrap import open_service
-from .core.config import normalize_config, source_bots
+from .core.config import load_env, normalize_config, source_bots
 from .core.contracts import PipelineContext, RawMessage, TaskState
 from .core.pipeline import Pipeline
 from .core.registry import discover
@@ -36,13 +36,15 @@ SWEEP_INTERVAL_SEC = 3600
 
 
 async def _run_dry() -> int:
-    """模拟运行：内置默认配置 + 模拟消息源 + 内存网盘，打印每条任务的轨迹与整理后的媒体库。"""
+    """模拟运行：内置默认配置 + 模拟消息源 + 内存网盘，打印每条任务的轨迹与转存结果。"""
     from .providers import dryrun
     reg = discover()
     log = logging.getLogger("reelay.dry")
     storage = dryrun.install(reg)
     dirs = {alias: str(storage.drive.mkdir(0, alias)) for alias in ("电影", "剧集", "动漫")}
     cfg = normalize_config({
+        "runtime": {"transfer_only": True},
+        "plugins": {"organizer": {"enabled": False}, "update_check": {"enabled": False}},
         "save_dirs": {**dirs, "默认": "0"},
         "providers": {"source": "dryrun", "notify": ["console"]},
         "defaults": {"parser": "regex", "storage": "dryrun"},
@@ -56,6 +58,16 @@ async def _run_dry() -> int:
     reg.validate_config(cfg)
     store = Store(":memory:")
     pipeline = Pipeline(reg, store, cfg)
+    # 模拟空媒体库，整个冒烟过程不联网，也不读取生产凭据。
+    class EmptyLibrary:
+        name = "jellyfin"
+        event = "on_daily"
+        provides = {"external_library": "snapshot"}
+
+        def snapshot(self):
+            return {"plugin": self.name, "complete": True, "series": [], "movies": []}
+
+    reg.add_listener(EmptyLibrary())
 
     async def emit(raw: RawMessage) -> None:
         await pipeline.accept(PipelineContext(raw=raw))
@@ -79,8 +91,11 @@ async def _run_dry() -> int:
             print(f"\n[{st.value}] {r['title'] or r['task_id']}  (来源 {ctx.raw.source})")
             for t in ctx.trail:
                 print(f"    · {t}")
-    print("\n整理后的网盘（内存里）：")
-    print("\n".join(f"    {line}" for line in storage.drive.tree()) or "    （空）")
+    print("\n原名转存的文件（内存网盘）：")
+    for row in store.list_by_state(TaskState.DONE, 100):
+        task = store.get_task(row["task_id"])
+        for item in task.result["landed"]:
+            print("    ", item["name"])
     done, rejected = counts.get("done", 0), counts.get("rejected", 0)
     ok = done >= 2 and rejected >= 1     # 2 条资源应转存成功、1 条广告应被拒
     print("\n冒烟判定：", "✅ PASS" if ok else "❌ FAIL", f"(done={done}, rejected={rejected})")
@@ -194,6 +209,8 @@ async def _restart_watch(store: Store, since: float) -> None:
 
 
 async def _run_live() -> int:
+    from .providers.rss import listen_rss
+    load_env(str(paths.ENV_FILE))
     started = time.time()
     service = open_service()
     store, pipeline = service.store, service.pipeline
@@ -239,7 +256,7 @@ async def _run_live() -> int:
 
         watch = asyncio.create_task(_restart_watch(store, started))
         tasks = [watch, *(asyncio.create_task(coro) for coro in (
-            _source_loop(pipeline, emit), worker.run(), sweep_loop(), bot.run_forever(),
+            _source_loop(pipeline, emit), listen_rss(pipeline, emit), worker.run(), sweep_loop(), bot.run_forever(),
         ))]
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         if watch in done:

@@ -33,6 +33,8 @@ dependencies = [
 [project.optional-dependencies]
 # 接入真实能力时安装：pip install -e ".[full]"
 full = [
+    "feedparser>=6,<7",
+    "httpx2>=2,<3",
     "telethon>=1.36,<2",
     "p115client==0.0.9.6.5.1",
     # p115client 未给传递依赖设上限；0.1.9 起移除了它导入的 threadpool_map
