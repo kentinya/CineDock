@@ -125,6 +125,11 @@ class Services:
     def external_library_view(self) -> dict[str, Any]:
         """单次原子读取全部已启用外部影视库快照，同时产出电影、剧集与可用性判定，杜绝跨代次拼装。"""
         snaps = self.external_libraries()
+        # 插件缺失或异常被隔离时，不能把查不到快照当作空库。
+        if get_config().get("runtime", {}).get("transfer_only") and not any(
+            snap.get("plugin") == "jellyfin" and snap.get("complete") for snap in snaps
+        ):
+            return {"snaps": snaps, "movies": [], "series": [], "movie_unavailable": True, "episode_unavailable": True}
         movies: list[tuple[dict[str, Any], dict[str, Any]]] = []
         series: list[dict[str, Any]] = []
         movie_unavailable = False

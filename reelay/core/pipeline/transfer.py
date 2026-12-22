@@ -49,8 +49,18 @@ class _TransferMixin(_DeliveryMixin):
                 raise ValueError(f"目标目录 CID 无效：{alias}") from exc
         ctx.save_dir_alias, ctx.save_dir_cid = alias, cid
 
+    def _complete_transfer(self, ctx: PipelineContext) -> None:
+        ctx.state = TaskState.DONE
+        ctx.result["verified"] = True
+        ctx.log("115 转存已核验，保留原文件名和任务目录")
+        self.store.finish_transfer(ctx, overwrite=bool(ctx.ns("storage").get("pending_dedup_commit")))
+
     async def execute_save(self, ctx: PipelineContext) -> None:
         """转存和整理分别有持久化边界；未知写结果仅核验，绝不重发。"""
+        only = self.task_config(ctx)["runtime"].get("transfer_only")
+        if only and ctx.state in (TaskState.STORED, TaskState.ORGANIZING):
+            self._complete_transfer(ctx)
+            return
         if ctx.state in (TaskState.STORED, TaskState.ORGANIZING):
             await self._organize(ctx)
             return
@@ -58,6 +68,10 @@ class _TransferMixin(_DeliveryMixin):
             return
         ns = ctx.ns("storage")
         if ctx.ns("task").get("action") == "organize_only":
+            if only:
+                ctx.ns("task").pop("action")
+                self._complete_transfer(ctx)
+                return
             self._resolve_directory(ctx)
             ctx.ns("task").pop("action")
             ctx.ns("task")["retry_from"] = TaskState.STORED.value
@@ -85,6 +99,9 @@ class _TransferMixin(_DeliveryMixin):
         # 标记本次首次去重提交尚未落库：若下方 finish_transfer 遇 SQLite 错误中断，重试进入 _organize 时仍按覆盖模式补交，
         # 同时与升级前已提交但不含 dedup_committed 字段的旧快照严格区分。
         ns["pending_dedup_commit"] = True
+        if only:
+            self._complete_transfer(ctx)
+            return
         ctx.state = TaskState.STORED
         ctx.ns("task")["retry_from"] = TaskState.STORED.value
         ctx.log("全部转存文件已核验，回执持久化后进入整理")
@@ -94,7 +111,13 @@ class _TransferMixin(_DeliveryMixin):
     async def _prepare_transfer(self, ctx: PipelineContext, storage, provider_name: str) -> bool:
         """第一次执行：前置 Hook、占位、去重，列出分享并把清单落库。返回 False 表示这次不发送（任务已落库）。"""
         ns = ctx.ns("storage")
-        if not await self.run_hooks("before_save", ctx):
+        only = self.task_config(ctx)["runtime"].get("transfer_only")
+        if only and not (ctx.parsed and ctx.parsed.share_code):
+            ctx.state = TaskState.SKIPPED
+            ctx.log("仅转存模式只接受 115 分享")
+            self.store.save_task(ctx)
+            return False
+        if not only and not await self.run_hooks("before_save", ctx):
             ctx.state = TaskState.SKIPPED
             self.store.save_task(ctx)
             return False
@@ -110,6 +133,11 @@ class _TransferMixin(_DeliveryMixin):
         ns["phase"] = "preparing"
         # 资源键：分享码、电驴哈希摘要或第三方存储 Provider 链接键（见 ParsedResource.link_code）
         key = f"{storage.name}:{ctx.save_dir_cid}:{code}"
+        ns.pop("movie_key", None)
+        if only and self._is_movie(ctx):
+            tmdb = works.of(ctx.parsed, ctx.meta.get("tmdb")).get("tmdb")
+            if tmdb and tmdb.startswith("movie:"):
+                ns["movie_key"] = f"{provider_name}:{ctx.save_dir_cid}:{tmdb}"
         # 先按消息提示的集数占位，尽早串行化同一集的不同分享；清单确定后再按实际集数占位。
         if not self.store.claim_resource(ctx, key, content_keys=self._content_keys(storage.name, ctx)):
             ctx.state = TaskState.QUEUED
@@ -456,7 +484,8 @@ class _TransferMixin(_DeliveryMixin):
         if not p or not p.title:
             return []
         work = works.of(p, ctx.meta.get("tmdb"))
-        keys: list[str] = []
+        movie_key = ctx.meta.get("storage", {}).get("movie_key")
+        keys: list[str] = [movie_key] if movie_key else []
         for season, ep in ctx.episode_pairs():
             keys.append(f"{storage_name}:{ctx.save_dir_cid}:episode:{works.claim_key(p.title, season, ep)}")
             if work.get("tmdb"):
@@ -581,6 +610,9 @@ class _TransferMixin(_DeliveryMixin):
         """
         if not self._is_movie(ctx):
             return None
+        movie_key = ctx.meta.get("storage", {}).get("movie_key")
+        if movie_key and self.store.seen("movie", movie_key):
+            return "skip", "同一电影已通过其他分享转存", {}
         p = ctx.parsed
         eff_prov = provider_name or (ctx.meta.get("storage") or {}).get("provider") or runtime.storage_name(ctx, self.task_config(ctx))
         view = self.external_library_view(ctx)

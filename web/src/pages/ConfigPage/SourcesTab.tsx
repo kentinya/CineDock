@@ -124,9 +124,9 @@ function SourceCard({ index, source, defaults, aliases, catalog, collapsible, ex
             </Notice>
           ) : null}
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            <Field label="Bot 或频道" className="md:col-span-2 xl:col-span-3" hint={bots.length > 1 ? `这 ${bots.length} 个来源共用这张卡片的设置。` : undefined}>
+            <Field label="Telegram 或 RSS 来源" className="md:col-span-2 xl:col-span-3" hint={bots.length > 1 ? `这 ${bots.length} 个来源共用这张卡片的设置。` : undefined}>
               <ListInput
-                id={`source-${index}`} placeholder="@resource_bot；多个用逗号分开，共用这张卡片的设置"
+                id={`source-${index}`} placeholder="@resource_bot, rss:film"
                 value={bots} onChange={list => onChange({ bot: botValue(list) })}
               />
             </Field>
@@ -328,7 +328,7 @@ export function SourcesTab({ config, catalog, update }: SourcesTabProps) {
 
   const add = () => {
     const index = sources.length;
-    update('sources', [...sources, { bot: '', save_to: defaults.save_to, approval_mode: 'manual', ...engines }]);
+    update('sources', [...sources, { bot: '', save_to: defaults.save_to, approval_mode: defaults.approval_mode ?? 'manual', ...engines }]);
     setExpanded(prev => new Set([...prev, index]));
     requestAnimationFrame(() => {
       const input = document.getElementById(`source-${index}`);
@@ -358,7 +358,7 @@ export function SourcesTab({ config, catalog, update }: SourcesTabProps) {
       <EmptyState
         icon={Radio}
         title="还没有监听来源"
-        description="添加要盯的 Telegram 资源 Bot 或频道，Reelay 只会处理来自这些来源的消息。"
+        description="填写 Telegram 频道、Bot 或 RSS 标识。rss:film 对应 .env 中的 RSS_FILM_URL。"
         action={(
           <div className="flex flex-wrap justify-center gap-2">
             <Button variant="outline" onClick={() => setWizard(true)}><Sparkles />用样例消息接入</Button>

@@ -237,6 +237,8 @@ class DedupRepository(TaskRepository):
         keys = [(DEDUP_SHARE, f"{prefix}:{identity['share_code']}")] + [
             (DEDUP_EPISODE, key) for _, _, key in ep_entries
         ]
+        if storage_ns.get("movie_key") and not ep_entries:
+            keys.append(("movie", storage_ns["movie_key"]))
         with self._lock:
             try:
                 with self._conn:

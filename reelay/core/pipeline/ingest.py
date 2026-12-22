@@ -116,4 +116,10 @@ class _IngestMixin(_DeliveryMixin):
             decision = await decider.decide(ctx)
         if decision == Decision.SAVE and ctx.meta.get("parse", {}).get("fallback"):
             return Decision.ASK
+        if decision == Decision.SAVE and self.task_config(ctx)["runtime"].get("transfer_only"):
+            if not ctx.parsed or not ctx.parsed.share_code:
+                return Decision.SKIP
+            if not ctx.meta.get("tmdb", {}).get("matched"):
+                ctx.log("仅转存模式要求 TMDB 匹配，暂不自动放行")
+                return Decision.ASK
         return decision

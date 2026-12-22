@@ -17,6 +17,8 @@ distlib==0.4.4
 ed2k==0.0.2.2
 errno2==0.0.5
 fastapi==0.156.6
+feedparser==6.0.14
+feedparser-sgmllib==2.2.0
 filelock==4.2.4
 glob-pattern==0.0.2
 h11==0.16.0
