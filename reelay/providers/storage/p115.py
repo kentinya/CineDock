@@ -172,7 +172,7 @@ class P115Storage(ShareStorage):
         return {'configured': self.ready(), 'label': '115 网盘', 'health_key': 'p115_cookie'}
 
     def cooldown(self) -> tuple[float, str] | None:
-        """当前风控冷却状态（结束时间, 原因），供 Worker 暂停转存/整理。"""
+        """当前风控冷却状态（结束时间, 原因），供 Worker 暂停转存。"""
         return self._auth.cooldown()
 
     def sync_cooldown(self, saved: dict | None) -> None:
@@ -181,7 +181,7 @@ class P115Storage(ShareStorage):
 
     @staticmethod
     def task_interval(cfg: dict[str, Any]) -> float:
-        """相邻两个任务开始转存/整理至少间隔的秒数（系统配置 p115.task_interval_sec，0 不限制）。"""
+        """相邻两个任务开始转存至少间隔的秒数（系统配置 p115.task_interval_sec，0 不限制）。"""
         return max(0.0, float((cfg.get('p115') or {}).get('task_interval_sec') or 0))
 
     @staticmethod
@@ -211,9 +211,9 @@ class P115Storage(ShareStorage):
         )
         pause_reason = None
         if not auth.has_cookie:
-            pause_reason = '未配置 115 cookie，转存与整理已暂停；请在管理台「设置 → 115 网盘」扫码登录'
+            pause_reason = '未配置 115 cookie，转存已暂停；请在管理台「设置 → 115 网盘」扫码登录'
         elif cookie_state == AuthState.EXPIRED:
-            pause_reason = (f'115 cookie 已失效（{auth.cookie_error or "需要重新登录"}），转存与整理已暂停；'
+            pause_reason = (f'115 cookie 已失效（{auth.cookie_error or "需要重新登录"}），转存已暂停；'
                             '请在管理台「设置 → 115 网盘」重新扫码，恢复后自动继续')
         heartbeats = []
         if oauth_state != AuthState.UNKNOWN or not auth.has_oauth:
@@ -230,7 +230,7 @@ class P115Storage(ShareStorage):
         return self._filesystem(self._require_client()).get_path(int(cid), refresh=True)
 
     def library(self) -> P115Drive:
-        """整理用的网盘接口；没有 cookie 时抛 RuntimeError（读核验需要 cookie，写操作可走 OAuth）。"""
+        """任务目录接口；没有 cookie 时抛 RuntimeError（读核验需要 cookie，写操作可走 OAuth）。"""
         client = self._require_client()
         return P115Drive(client, self._auth, self._filesystem(client))
 

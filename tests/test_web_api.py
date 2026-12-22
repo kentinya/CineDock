@@ -46,20 +46,6 @@ class TestManagementApi(WebCase):
         self.assertFalse((root / "reelay.log.1").exists() or (root / "reelay.log.2").exists())
         self.assertTrue((root / "reelay.log.bak").exists())
 
-    def test_organize_preview(self):
-        response = self.client.post("/api/extensions/organizer/actions/preview_plan", json={
-            "parsed": {
-                "is_media": True,
-                "media_type": "tv",
-                "title": "测试剧",
-                "year": 2026,
-                "season": 1,
-                "episodes": [1],
-            },
-            "landed": [{"id": "one", "name": "S01E01.mkv"}],
-        })
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["items"][0]["target_name"], "测试剧 - S01E01 - 第 1 集.mkv")
 
     def test_spa_routes_and_assets_still_work(self):
         self.assertEqual(self.client.get('/app.js').text, 'safe asset')
@@ -98,7 +84,7 @@ class TestManagementApi(WebCase):
         self.assertEqual(restored.ns('storage')['phase'], 'receiving')
         self.assertEqual(restored.ns('storage')['manifest'], storage['manifest'])
         self.assertEqual(self.client.post(f'/api/tasks/{ctx.task_id}/reparse').status_code, 409)
-        self.assertEqual(self.client.post(f'/api/tasks/{ctx.task_id}/reorganize', json={'conflict': 'keep'}).status_code, 422)
+        self.assertEqual(self.client.post(f'/api/tasks/{ctx.task_id}/reorganize', json={'conflict': 'keep'}).status_code, 405)
 
 
     def test_config_validation_returns_422_without_replacing_valid_file(self):
@@ -197,18 +183,6 @@ class TestConsoleApi(WebCase):
             ctx.ns("confidence").update(score=0.4, caps=["tmdb_unmatched"])
             store.save_task(ctx, error="同名冲突" if state == TaskState.NEED_MANUAL else None)
 
-    def test_inbox_returns_card_fields_without_links(self):
-        body = self.client.get("/api/inbox").json()
-        self.assertEqual(body["save_dirs"], ["默认", "剧集"])
-        self.assertEqual(len(body["items"]), 2)
-        item = body["items"][0]
-        self.assertEqual((item["media_type"], item["resolution"], item["confidence_caps"]), ("tv", "4K", ["tmdb_unmatched"]))
-        self.assertTrue(item["poster_path"].startswith("/p"))
-        self.assertEqual((item["save_dir_alias"], item["auto_dir"]), (None, "剧集/其他剧集"))  # 没有地区的剧集归入兜底分类
-        self.assertNotIn("http", item["preview"])
-        manual = self.client.get("/api/inbox?state=need_manual").json()["items"]
-        self.assertEqual([m["error"] for m in manual], ["同名冲突"])
-        self.assertEqual(self.client.get("/api/inbox?state=done").status_code, 422)
 
     def test_task_list_supports_multiple_states_paging_and_media_fields(self):
         items = self.client.get("/api/tasks?state=pending_approval,queued&limit=2").json()["items"]
@@ -219,7 +193,7 @@ class TestConsoleApi(WebCase):
         self.assertEqual(len(rest), 1)
 
     def test_batch_approve_can_redirect_target_directory(self):
-        ids = [i["task_id"] for i in self.client.get("/api/inbox").json()["items"]]
+        ids = [i["task_id"] for i in self.client.get("/api/tasks?state=pending_approval").json()["items"]]
         result = self.client.post("/api/tasks/batch", json={"task_ids": ids, "action": "approve",
                                                              "save_dir_alias": "剧集"}).json()
         self.assertEqual(result["done"], 2)
@@ -227,81 +201,16 @@ class TestConsoleApi(WebCase):
         self.assertEqual({store.get_task(i).save_dir_alias for i in ids}, {"剧集"})
 
     def test_batch_reparse_reports_tasks_that_cannot_be_reparsed(self):
-        ids = [i["task_id"] for i in self.client.get("/api/inbox").json()["items"]]
+        ids = [i["task_id"] for i in self.client.get("/api/tasks?state=pending_approval").json()["items"]]
         result = self.client.post("/api/tasks/batch", json={"task_ids": [*ids, "missing"], "action": "reparse"}).json()
         self.assertEqual(result["done"], len(ids))
         self.assertEqual([f["task_id"] for f in result["failed"]], ["missing"])
 
-    def test_library_is_paged_sorted_and_totals_cover_every_match(self):
-        store = self.app.state.store
-        for i, size in enumerate(("1 GB", "30 GB", "5 GB")):
-            ctx = message(msg_id=f"pg{i}")
-            ctx.parsed = ParsedResource(is_media=True, title=f"分页{i}", media_type="movie", share_code="abc", size=size)
-            ctx.state = TaskState.DONE
-            store.save_task(ctx)
-        everything = self.client.get("/api/library", params={"q": "分页"}).json()
-        self.assertEqual((len(everything["groups"]), everything["total_groups"]), (3, 3))  # 不带 limit：全部（兼容）
-        page = self.client.get("/api/library", params={"q": "分页", "limit": 2, "sort": "size"}).json()
-        self.assertEqual([g["title"] for g in page["groups"]], ["分页1", "分页2"])  # 体积从大到小
-        self.assertEqual((page["total_groups"], page["total_done"], page["estimated_gb"]),
-                         (3, everything["total_done"], everything["estimated_gb"]))  # 汇总不随分页变化
-        rest = self.client.get("/api/library", params={"q": "分页", "limit": 2, "offset": 2, "sort": "size"}).json()
-        self.assertEqual([g["title"] for g in rest["groups"]], ["分页0"])
-        recent = self.client.get("/api/library", params={"q": "分页", "limit": 1}).json()
-        self.assertEqual(recent["groups"][0]["title"], everything["groups"][0]["title"])  # 默认最近入库在前
-        self.assertEqual(self.client.get("/api/library", params={"sort": "title"}).status_code, 422)
-        self.assertEqual(self.client.get("/api/library", params={"limit": 0}).status_code, 422)
-
-    def test_library_counts_multi_season_pack_by_season_and_episode(self):
-        store = self.app.state.store
-        for msg_id, pairs in (("m1", [[1, 1], [1, 2], [2, 1], [2, 2]]), ("m2", [[3, 1]])):
-            ctx = message(msg_id=msg_id)
-            ctx.parsed = ParsedResource(is_media=True, title="多季剧", media_type="tv", share_code="abc",
-                                        season=None if len(pairs) > 1 else 3, episodes=sorted({e for _, e in pairs}))
-            ctx.state = TaskState.DONE
-            ctx.ns("storage")["manifest"] = {"pairs": pairs}
-            store.save_task(ctx)
-        group = next(g for g in self.client.get("/api/library").json()["groups"] if g["title"] == "多季剧")
-        self.assertEqual(group["episode_pairs"], [[1, 1], [1, 2], [2, 1], [2, 2], [3, 1]])
-        single = next(g for g in self.client.get("/api/library").json()["groups"] if g["title"] == "剧4")
-        self.assertIsNone(single["episode_pairs"])
-
-    def test_library_skips_files_replaced_by_overwrite_or_upgrade(self):
-        store = self.app.state.store
-
-        def done(msg_id, title, landed, media_type="movie", size=None, episodes=(), conflicts=()):
-            ctx = message(msg_id=msg_id)
-            ctx.parsed = ParsedResource(is_media=True, title=title, media_type=media_type, share_code="abc",
-                                        season=1 if episodes else None, episodes=list(episodes), size=size)
-            ctx.state = TaskState.DONE
-            ctx.ns("storage")["landed"] = [{"id": fid, "name": f"{fid}.mkv", "size": gb * 1024 ** 3} for fid, gb in landed]
-            ctx.ns("organize").update(conflicts=list(conflicts), plan=[
-                {"src_id": fid, "target_dir": title, "target_name": f"{title} {fid}.mkv"} for fid, _ in landed])
-            store.save_task(ctx)
-
-        done("r1", "空枪", [("10", 33)], size="33 GB")
-        done("r2", "空枪", [("11", 32)], size="32 GB",
-             conflicts=[{"target": "空枪/空枪.mkv", "action": "replace", "existing_id": "10"}])
-        done("r3", "合集剧", [("20", 1), ("21", 2)], media_type="tv", size="3 GB", episodes=(1, 2))
-        done("r4", "合集剧", [("22", 4)], media_type="tv", size="4 GB", episodes=(2,),
-             conflicts=[{"target": "合集剧/E02.mkv", "action": "upgrade", "existing_id": "21"},
-                        {"target": "x", "action": "skip", "existing_id": "20"}])  # 保留旧文件的不算替换
-        self.assertEqual(store.replaced_file_ids(), {"10", "21"})
-        groups = {g["title"]: g for g in self.client.get("/api/library").json()["groups"]}
-        self.assertEqual((groups["空枪"]["tasks"], groups["空枪"]["files"], round(groups["空枪"]["bytes"] / 1024 ** 3)),
-                         (1, ["空枪/空枪 11.mkv"], 32))
-        self.assertEqual((groups["合集剧"]["tasks"], sorted(groups["合集剧"]["files"]), round(groups["合集剧"]["bytes"] / 1024 ** 3)),
-                         (2, ["合集剧/合集剧 20.mkv", "合集剧/合集剧 22.mkv"], 5))
-        self.assertEqual(groups["合集剧"]["episodes"], [1, 2])
-        items = {g["title"]: g for g in self.app.state.service.library_query()["items"]}
-        self.assertEqual((items["空枪"]["file_count"], items["合集剧"]["file_count"]), (1, 2))
 
     def test_dashboard_has_recent_counts_and_catalog_merges_multi_event_extensions(self):
         self.assertEqual(self.client.get("/api/dashboard").json()["recent"]["received_24h"], 5)
         events = self.client.get("/api/config").json()["extensions"]["events"]
-        tracker = [e for e in events if e["name"] == "episode_tracker"]
-        self.assertEqual(len(tracker), 1)
-        self.assertEqual(set(tracker[0]["slot"].split(",")), {"on_saved", "on_daily"})
+        self.assertNotIn("episode_tracker", {e["name"] for e in events})
 
 
 class TestAuth115Api(WebCase):
@@ -471,20 +380,12 @@ class TestAuth115Api(WebCase):
 class TestAiRoutes(WebCase):
     """HTTP 层：新接口已注册、参数与错误码正确（不访问网络，未配置 AI）。"""
 
-    def test_routes_answer_without_ai(self):
-        for path in ("/api/insights", "/api/ai/usage", "/api/subscriptions", "/api/sources/quality",
-                     "/api/library?media_type=anime", "/api/stats"):
-            self.assertEqual(self.client.get(path).status_code, 200, path)
-        self.assertEqual(self.client.post("/api/ai/compile-rules", json={"text": "国产剧"}).status_code, 409)
-        self.assertEqual(self.client.post("/api/sources/draft", json={"bot": "@x", "samples": ["a"]}).status_code, 409)
-        self.assertEqual(self.client.post("/api/inbox/advice", json={"task_ids": ["x"]}).json(), {"items": {}})
-        added = self.client.post("/api/subscriptions", json={"title": "剧", "season": 2})
-        self.assertEqual({k: added.json()["subscription"][k] for k in ("title", "season")}, {"title": "剧", "season": 2})
-        self.assertEqual(self.client.post("/api/subscriptions", json={"title": "剧", "season": 2}).status_code, 409)
-        self.assertEqual(self.client.post("/api/subscriptions/remove", json={"title": "剧", "season": 2}).status_code, 200)
-        self.assertEqual(self.client.post("/api/subscriptions/from-task/missing").status_code, 404)
-        self.assertEqual(self.client.post("/api/insights/auto-approve", json={"source": "@new"}).json()["config"]["sources"],
-                         [{"bot": "@new", "approval_mode": "auto"}])
+    def test_removed_modules_have_no_routes(self):
+        routes = {r.path for r in self.app.routes if hasattr(r, "path")}
+        for path in ("/api/inbox", "/api/insights", "/api/subscriptions", "/api/sources/quality",
+                     "/api/library", "/api/stats", "/api/update", "/api/ai/compile-rules", "/mcp"):
+            self.assertFalse(any(r == path or r.startswith(path + "/") for r in routes), path)
+        self.assertEqual(self.client.get("/api/tasks").status_code, 200)
 
 
 class TestRealtimeShutdown(unittest.IsolatedAsyncioTestCase):
@@ -504,7 +405,6 @@ class TestRealtimeShutdown(unittest.IsolatedAsyncioTestCase):
         frames = await asyncio.wait_for(drain(), timeout=2)
         self.assertEqual(len(frames), 63)  # 丢掉最旧的一帧，放下结束标记
         self.assertEqual(bus._subscribers, set())
-
 
 
 class TestCompression(WebCase):
@@ -592,76 +492,6 @@ class TestTaskActionContracts(WebCase):
                                  json={"values": {"season": "not-an-int"}})
         self.assertEqual(resp.status_code, 422, resp.text)
         self.assertIn("season", resp.json()["detail"])
-
-    def test_ignore_work_from_task_blocks_work_and_updates_actions(self):
-        store = self.app.state.store
-
-        def _make_tv(msg_id, title, tmdbid, *, ep=1, state=TaskState.PENDING_APPROVAL, is_media=True, is_ad=False):
-            ctx = PipelineContext(RawMessage("@test", msg_id, f"{title} E{ep:02d}"))
-            ctx.parsed = ParsedResource(
-                is_media=is_media, is_ad=is_ad, media_type="tv", title=title,
-                season=1, episodes=[ep], share_code=f"sw{msg_id}",
-                raw_fields={"tmdbid": tmdbid} if tmdbid else {},
-            )
-            if tmdbid:
-                ctx.meta["tmdb"] = {"matched": True, "tmdbid": tmdbid, "kind": "tv"}
-            ctx.save_dir_alias = "默认"
-            ctx.state = state
-            store.save_task(ctx)
-            return ctx
-
-        t1 = _make_tv("ig-1", "不想看的剧", 9001, ep=1)
-        t2 = _make_tv("ig-2", "不想看的剧", 9001, ep=2)
-        other = _make_tv("ig-3", "想看的剧", 9002, ep=1)
-        done_work = _make_tv("ig-done", "已入库但不想再收", 9003, ep=1, state=TaskState.DONE)
-        blank = _make_tv("ig-4", "   ", None, ep=1)
-        ad = _make_tv("ig-5", "广告片", None, ep=1, is_ad=True)
-
-        inbox = self.client.get("/api/inbox")
-        self.assertEqual(inbox.status_code, 200)
-        by_id = {item["task_id"]: item for item in inbox.json()["items"]}
-        self.assertIn("ignore_work", by_id[t1.task_id]["actions"])
-        self.assertIn("ignore_work", by_id[other.task_id]["actions"])
-        self.assertNotIn("ignore_work", by_id[blank.task_id]["actions"])
-        self.assertNotIn("ignore_work", by_id[ad.task_id]["actions"])
-
-        resp = self.client.post(f"/api/ignored-works/from-task/{t1.task_id}")
-        self.assertEqual(resp.status_code, 200, resp.text)
-        body = resp.json()
-        self.assertEqual(body["work"]["title"], "不想看的剧")
-        self.assertEqual(body["work"]["tmdbid"], 9001)
-        self.assertEqual(body["work"]["kind"], "tv")
-        self.assertEqual(set(body["rejected"]), {t1.task_id, t2.task_id})
-
-        self.assertEqual(store.get_task(t1.task_id).state, TaskState.SKIPPED)
-        self.assertEqual(store.get_task(t2.task_id).state, TaskState.SKIPPED)
-        self.assertEqual(store.get_task(other.task_id).state, TaskState.PENDING_APPROVAL)
-
-        # 屏蔽后详情接口不再展示 ignore_work；恢复接收后重新出现
-        detail_blocked = self.client.get(f"/api/tasks/{t1.task_id}")
-        self.assertEqual(detail_blocked.status_code, 200)
-        self.assertNotIn("ignore_work", detail_blocked.json()["actions"])
-
-        listed = self.client.get("/api/ignored-works").json()["items"]
-        self.assertEqual(len(listed), 1)
-        self.assertEqual(listed[0]["id"], body["work"]["id"])
-
-        rm = self.client.post("/api/ignored-works/remove", json={"id": body["work"]["id"]})
-        self.assertEqual(rm.status_code, 200)
-        detail_restored = self.client.get(f"/api/tasks/{t1.task_id}")
-        self.assertIn("ignore_work", detail_restored.json()["actions"])
-
-        # 已完成任务同样支持从详情发起「不再接收」，且不改变其 DONE 状态
-        done_detail = self.client.get(f"/api/tasks/{done_work.task_id}")
-        self.assertIn("ignore_work", done_detail.json()["actions"])
-        done_resp = self.client.post(f"/api/ignored-works/from-task/{done_work.task_id}")
-        self.assertEqual(done_resp.status_code, 200)
-        self.assertEqual(done_resp.json()["rejected"], [])
-        self.assertEqual(store.get_task(done_work.task_id).state, TaskState.DONE)
-
-        # 异常契约：不存在的任务 404，空白片名 422
-        self.assertEqual(self.client.post("/api/ignored-works/from-task/no-such-task").status_code, 404)
-        self.assertEqual(self.client.post(f"/api/ignored-works/from-task/{blank.task_id}").status_code, 422)
 
 
 if __name__ == "__main__":

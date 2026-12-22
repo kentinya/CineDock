@@ -11,8 +11,6 @@ from ..core import runtime, works
 from ..core.registry import register
 
 log = logging.getLogger("reelay.jellyfin")
-POLICY = {"movie_policy": "skip_all", "dedup_episodes": True, "upgrade_better_quality": False,
-          "merge_into_library": False}
 
 
 def connection():
@@ -90,10 +88,10 @@ class Jellyfin:
         try:
             data = runtime.services().state(self.name).get("inventory")
             if data and data["fingerprint"] == connection()[-1] and 0 <= time.time() - data["scanned_at"] < 1800:
-                return {**data, "plugin": self.name, "policy": POLICY, "complete": True, "unavailable": False}
+                return {**data, "plugin": self.name, "complete": True, "unavailable": False}
         except Exception as exc:
             log.warning("Jellyfin 库存读取失败 (%s)", type(exc).__name__)
-        return {"plugin": self.name, "policy": POLICY, "unavailable": True, "complete": False,
+        return {"plugin": self.name, "unavailable": True, "complete": False,
                 "series": [], "movies": []}
 
     async def tick(self):

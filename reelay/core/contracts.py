@@ -1,6 +1,6 @@
 """内核契约层：整套系统的骨架，新功能往三类扩展点上填，不改内核。
 
-- ``TaskState``        任务状态机（接收 → 识别 → 审批 → 转存 → 整理，以及待人工、失败）
+- ``TaskState``        任务状态机（接收 → 识别 → 审批 → 转存 → 核验，以及待人工、失败）
 - ``ApprovalMode``     两种确认方式：人工确认、AI 处理
 - ``PipelineContext``  贯穿全程的上下文，各阶段/插件读写它
 - ``SourceProvider`` / ``ParserProvider`` / ``DecisionProvider``
@@ -25,20 +25,7 @@ from typing import Any, Protocol, runtime_checkable
 # 状态机 & 枚举
 # --------------------------------------------------------------------------- #
 class TaskState(str, enum.Enum):
-    """任务状态机。任何时刻任务状态都落在库里 —— 可查(可观测) / 可恢复(重启) / 可干预(人工)。
-
-    流转（详见 docs/architecture.md 的状态机图）::
-
-        received → parsed → ┬ pending_approval ─(批准)→ queued
-                            │                  └(忽略)→ skipped
-                            ├ queued (auto：AI 处理，直接入队)
-                            ├ rejected（广告）
-                            └ skipped（非影视、不收、去重命中、不再接收的作品）
-        queued → saving → stored → organizing → done
-                   └ need_manual    └ need_manual
-                 (结果未知)          (整理失败)
-        准备或解析失败 → failed（按记录的阶段重试）
-    """
+    """消息识别后进入确认、排队或跳过状态。转存文件核验成功后直接完成。"""
 
     RECEIVED = "received"                    # 已落库，尚未解析
     PARSED = "parsed"                        # AI 解析完成
@@ -47,9 +34,9 @@ class TaskState(str, enum.Enum):
     REJECTED = "rejected"                    # 判为广告
     SKIPPED = "skipped"                      # 你忽略 / 不收 / 去重命中
     SAVING = "saving"                        # 转存准备、发送与核验
-    STORED = "stored"                        # 转存回执已落库，尚未完成整理
-    ORGANIZING = "organizing"                # 整理计划已落库，执行或恢复整理
-    NEED_MANUAL = "need_manual"              # 转存结果待核验或整理需人工处理
+    STORED = "stored"                        # 已核验，待补记回执
+    ORGANIZING = "organizing"                # 兼容旧任务，只补记核验回执
+    NEED_MANUAL = "need_manual"              # 转存结果待核验或需要人工处理
     DONE = "done"                            # 已转存并读回验证
     FAILED = "failed"                        # 失败（可重试 / 告警）
 
@@ -111,27 +98,6 @@ class NeedsManual(RuntimeError):
 
 class AlreadyStored(RuntimeError):
     """分享清单中的内容已全部入库；按去重命中处理。"""
-
-
-class UpgradeReview(RuntimeError):
-    """正式准备清单时发现已入库集存在更高画质文件，须在创建暂存目录前转人工确认洗版。"""
-
-    def __init__(
-        self,
-        reason: str,
-        *,
-        upgrade_pairs: list[tuple[int, int]],
-        file_ranks: dict[str, int],
-        share_pairs: list[list[int]],
-        share_pair_ranks: dict[str, int],
-        missing_pairs: list[tuple[int, int]] = (),
-    ) -> None:
-        super().__init__(reason)
-        self.upgrade_pairs = list(upgrade_pairs)
-        self.file_ranks = dict(file_ranks)
-        self.share_pairs = [list(p) for p in share_pairs]
-        self.share_pair_ranks = dict(share_pair_ranks)
-        self.missing_pairs = list(missing_pairs)
 
 
 class ShareUnavailable(NeedsManual):
@@ -380,7 +346,7 @@ class NotifyProvider(Protocol):
 class Hook(Protocol):
     """在某个阶段前后插入的中间件。
 
-    - ``stage``：挂载点，如 ``after_parse`` / ``before_save`` / ``after_save``
+    - ``stage``：挂载点，如 ``before_parse`` / ``after_parse``
     - ``order``：同一挂载点内的执行顺序，小的先执行
     - ``run``：返回 ``False`` 可中止后续（拦截）；抛异常会被隔离（不拖垮主流程）
     """
@@ -407,8 +373,6 @@ class EventListener(Protocol):
 HOOK_STAGES = (
     "before_parse",
     "after_parse",
-    "before_save",
-    "after_save",
 )
 
 EVENTS = (
@@ -417,5 +381,5 @@ EVENTS = (
     "on_rejected",      # 判为广告 / 噪声
     "on_saved",         # 转存完成
     "on_failed",        # 失败
-    "on_daily",         # 每日一次的系统事件（ctx.meta["system"] 带汇总数据），供日报/巡检类扩展订阅
+    "on_daily",         # 定时能力注册点，周期由 Worker 调度
 )

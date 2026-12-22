@@ -4,19 +4,9 @@
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter
 from pydantic import BaseModel
 
-from ..core.config import config_revision
-
-
-class SourcePayload(BaseModel):
-    source: str
-
-
-class CompilePayload(BaseModel):
-    text: str
-    scope: str = "defaults"
 
 
 class LlmPayload(BaseModel):
@@ -29,19 +19,6 @@ class LlmPayload(BaseModel):
 
 def router(service) -> APIRouter:
     api = APIRouter()
-
-    @api.get("/api/insights")
-    async def insights():
-        return service.insights()
-
-    @api.post("/api/insights/auto-approve")
-    async def enable_auto(payload: SourcePayload):
-        config = await service.enable_auto_approval(payload.source)
-        return {"config": config, "revision": config_revision(config)}
-
-    @api.get("/api/ai/usage")
-    async def usage(days: int = Query(default=30, ge=1, le=90)):
-        return service.llm_usage(days)
 
     @api.post("/api/ai/models")
     async def models(payload: LlmPayload):
@@ -59,9 +36,5 @@ def router(service) -> APIRouter:
     async def test(payload: LlmPayload):
         return await service.llm_test(base_url=payload.base_url, model=payload.model,
                                       reasoning_effort=payload.reasoning_effort, api_key=payload.api_key)
-
-    @api.post("/api/ai/compile-rules")
-    async def compile_rules(payload: CompilePayload):
-        return await service.compile_rules(payload.text, payload.scope)
 
     return api

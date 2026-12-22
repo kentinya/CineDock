@@ -1,41 +1,26 @@
 import { useState } from 'react';
-import { ChevronDown, Plus, Radio, Regex, ScanSearch, SlidersHorizontal, Sparkles, Trash2, TrendingUp } from 'lucide-react';
-import { sourceApi, type ISourceInsight } from '@/api/sources';
+import { ChevronDown, Plus, Radio, Regex, ScanSearch, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { EmptyState } from '@/components/app/EmptyState';
 import { Field } from '@/components/app/Field';
-import { Notice } from '@/components/app/Notice';
 import { Panel } from '@/components/app/Panel';
 import { Select } from '@/components/app/Select';
 import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
-import { useAsync } from '@/hooks/useAsync';
-import { percent } from '@/lib/format';
 import { approvalLabels, PARSE_RULE_FIELDS, PARSE_RULE_LABELS, SLOT_LABELS } from '@/lib/status';
 import { cn } from '@/lib/utils';
 import { obj, prune, rows, strings, text, type Obj } from '@/lib/values';
 import { LinesField, ListInput } from './fields';
 import { ParseRulesDialog } from './ParseRulesDialog';
 import { ParseTestDialog } from './ParseTestDialog';
-import { SourceWizard } from './SourceWizard';
-import { ToneBadge } from '@/components/app/StatusBadge';
-import { APPROVAL_OPTIONS, BOOLEAN_OPTIONS, booleanValue, botValue, providerLabel, sourceBots, SUBSCRIPTIONS_ONLY_SHORT, type Catalog } from './shared';
+import { APPROVAL_OPTIONS, botValue, providerLabel, sourceBots, type Catalog } from './shared';
 
 const SHORT_SLOT_HINTS: Record<string, Record<string, string>> = {
   parser: {
     llm: '大模型识别片名、季集与规格，准确率高。',
     regex: '按规则提取字段，不调用 AI，适合规整来源。',
   },
-  decision: {
-    default: '按过滤规则与确认方式判断，不调用 AI。',
-    subscription: '过滤规则外，订阅剧集的新集直接放行转存。',
-    llm: '规则与订阅放行外，再由 AI 按收藏偏好筛选。',
-  },
 };
 
-/** 识别方式与放行方式只在来源上设置（defaults 里的值只是没写时的兜底）；网盘有多个可选时才出现在高级设置里。 */
-const MAIN_SLOTS = ['parser', 'decision'];
-const ADVANCED_SLOTS = ['storage'];
-const multiple = (catalog: Catalog | null, slot: string) => (catalog?.providers[slot]?.length ?? 0) > 1;
+const MAIN_SLOTS = ['parser'];
 
 // 来源卡片的本地稳定 key 计数器（不入库；后端严格校验未知键，不能把 id 写进配置）。
 let sourceCardSeq = 0;
@@ -50,32 +35,24 @@ interface SourceCardProps {
   collapsible: boolean;
   expanded: boolean;
   open: boolean;
-  /** 人工裁决统计与「改为 AI 处理」建议。 */
-  insight?: ISourceInsight;
   onExpandToggle: () => void;
   onToggle: () => void;
   onChange: (patch: Obj) => void;
   onRemove: () => void;
 }
 
-function SourceCard({ index, source, defaults, aliases, catalog, collapsible, expanded, open, insight, onExpandToggle, onToggle, onChange, onRemove }: SourceCardProps) {
+function SourceCard({ index, source, defaults, aliases, catalog, collapsible, expanded, open, onExpandToggle, onToggle, onChange, onRemove }: SourceCardProps) {
   const bots = sourceBots(source);
   const name = bots.join('、');
   const filters = obj(source.filters);
   const mode = text(source.approval_mode || defaults.approval_mode);
-  const notify = (source.bot_notify ?? defaults.bot_notify) !== false;
-  const subscriptionsOnly = (source.subscriptions_only ?? defaults.subscriptions_only) === true;
   const saveTo = text(source.save_to || defaults.save_to);
   const parser = text(source.parser || defaults.parser);
   const parseRules = obj(source.parse_rules);
   const ruleFields = PARSE_RULE_FIELDS.filter(f => text(parseRules[f]).trim());
   const [rulesOpen, setRulesOpen] = useState(false);
   const [testing, setTesting] = useState(false);
-  const showAutoNotice = Boolean(insight?.suggest_auto && mode === 'manual');
-  const advancedSlots = ADVANCED_SLOTS.filter(k => multiple(catalog, k) || source[k] !== undefined);
-  const overrides = advancedSlots.filter(k => source[k] !== undefined).length
-    + Number(strings(filters.must_have).length > 0) + Number(strings(filters.block_keywords).length > 0)
-    + Number(Boolean(text(source.preferences)));
+  const overrides = Number(strings(filters.must_have).length > 0) + Number(strings(filters.block_keywords).length > 0);
   const setFilter = (key: string, list: string[]) => {
     const next = prune({ ...filters, [key]: list.length ? list : undefined });
     onChange({ filters: Object.keys(next).length ? next : undefined });
@@ -90,10 +67,9 @@ function SourceCard({ index, source, defaults, aliases, catalog, collapsible, ex
       title={(
         <span className="inline-flex flex-wrap items-center gap-2">
           <span>{name || <span className="text-muted-foreground">未命名来源</span>}</span>
-          {!expanded && showAutoNotice ? <ToneBadge tone="success">可改为 AI 处理</ToneBadge> : null}
         </span>
       )}
-      description={`${approvalLabels[mode] ?? '确认方式未设置'}${subscriptionsOnly ? ' · 仅处理订阅' : ''} · ${notify ? 'Bot 通知' : '不发 Bot 通知'} · 保存到「${saveTo || '未设置'}」`}
+      description={[approvalLabels[mode], '保存到「' + saveTo + '」'].join(' · ')}
       actions={(
         <>
           {collapsible ? (
@@ -117,12 +93,6 @@ function SourceCard({ index, source, defaults, aliases, catalog, collapsible, ex
     >
       {expanded ? (
         <>
-          {showAutoNotice && insight ? (
-            <Notice tone="success" icon={TrendingUp} title="可以考虑改为 AI 处理" className="mb-4"
-              action={<Button size="sm" variant="outline" className="bg-card" onClick={() => onChange({ approval_mode: 'auto' })}>改为 AI 处理</Button>}>
-              {insight.reason}{insight.advised ? `（按建议处理 ${insight.followed}/${insight.advised}）` : ''}。切换后仍会经过过滤、置信度、TMDB 与分享清单校验，拿不准的照样交给你。
-            </Notice>
-          ) : null}
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             <Field label="Telegram 或 RSS 来源" className="md:col-span-2 xl:col-span-3" hint={bots.length > 1 ? `这 ${bots.length} 个来源共用这张卡片的设置。` : undefined}>
               <ListInput
@@ -158,22 +128,6 @@ function SourceCard({ index, source, defaults, aliases, catalog, collapsible, ex
                 options={aliases.map(a => ({ value: a, label: a }))}
               />
             </Field>
-            <Field label="仅处理订阅" hint={SUBSCRIPTIONS_ONLY_SHORT}>
-              <Select
-                value={booleanValue(source.subscriptions_only)}
-                onValueChange={v => onChange({ subscriptions_only: v ? v === 'on' : undefined })}
-                placeholder="未设置" fallback={{ value: defaults.subscriptions_only === true ? 'on' : 'off' }}
-                options={BOOLEAN_OPTIONS}
-              />
-            </Field>
-            <Field label="Bot 通知">
-              <Select
-                value={booleanValue(source.bot_notify)}
-                onValueChange={v => onChange({ bot_notify: v ? v === 'on' : undefined })}
-                placeholder="未设置" fallback={{ value: defaults.bot_notify === false ? 'off' : 'on' }}
-                options={BOOLEAN_OPTIONS}
-              />
-            </Field>
           </div>
 
           <div className="mt-4 flex flex-col gap-2 rounded-lg border border-border/70 bg-background/60 px-3.5 py-2.5 sm:flex-row sm:items-center">
@@ -205,12 +159,6 @@ function SourceCard({ index, source, defaults, aliases, catalog, collapsible, ex
             />
           ) : null}
 
-          {insight?.decisions && !showAutoNotice ? (
-            <p className="mt-3 text-xs text-muted-foreground">
-              最近 {insight.decisions} 次确认：批准 {percent(insight.approve_rate)}，修正识别 {insight.corrected} 次
-              {insight.advised ? `，按建议处理 ${insight.followed}/${insight.advised}` : ''}
-            </p>
-          ) : null}
           <div className="mt-4 border-t border-border/70 pt-3">
             <button
               type="button" onClick={onToggle} aria-expanded={open}
@@ -219,26 +167,12 @@ function SourceCard({ index, source, defaults, aliases, catalog, collapsible, ex
               <SlidersHorizontal className="size-4 shrink-0 text-primary-ink" />
               <span className="shrink-0">高级设置</span>
               <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">
-                {overrides ? `已单独设置 ${overrides} 项` : `${advancedSlots.length ? '网盘、' : ''}关键词过滤、收藏偏好`}
+                {overrides ? '已单独设置关键词' : '关键词过滤'}
               </span>
               <ChevronDown className={cn('ml-auto size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')} />
             </button>
             {open ? (
               <div className="mt-3 space-y-4">
-                {advancedSlots.length ? (
-                <div className="grid gap-4 md:grid-cols-3">
-                  {advancedSlots.map(slot => (
-                    <Field key={slot} label={SLOT_LABELS[slot]}>
-                      <Select
-                        value={text(source[slot])}
-                        onValueChange={v => onChange({ [slot]: v || undefined })}
-                        placeholder="未设置" fallback={{ value: text(defaults[slot]) }}
-                        options={providerOptions(slot)}
-                      />
-                    </Field>
-                  ))}
-                </div>
-                ) : null}
                 <div className="grid gap-4 md:grid-cols-2">
                   <Field label="消息必须包含" hint="每行一个词；消息或链接里至少包含其中一个才会处理。">
                     <LinesField value={strings(filters.must_have)} onChange={list => setFilter('must_have', list)} placeholder="如：115" />
@@ -247,14 +181,6 @@ function SourceCard({ index, source, defaults, aliases, catalog, collapsible, ex
                     <LinesField value={strings(filters.block_keywords)} onChange={list => setFilter('block_keywords', list)} placeholder="如：广告" />
                   </Field>
                 </div>
-                <Field label="收藏偏好" hint="留空则沿用默认偏好；只在放行方式为「AI 按偏好判断」时生效。">
-                  <Textarea
-                    className="min-h-20 bg-card"
-                    value={text(source.preferences)}
-                    onChange={e => onChange({ preferences: e.target.value || undefined })}
-                    placeholder={text(defaults.preferences) || '如：只要 4K 或 1080p 的国产剧'}
-                  />
-                </Field>
               </div>
             ) : null}
           </div>
@@ -289,43 +215,7 @@ export function SourcesTab({ config, catalog, update }: SourcesTabProps) {
   }
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set([0]));
   const [open, setOpen] = useState<Set<number>>(new Set());
-  const [wizard, setWizard] = useState(false);
-  // 人工裁决统计只影响提示，读取失败时不显示
-  const loaded = useAsync(() => sourceApi.insights(), []);
-  const insights: Record<string, ISourceInsight> = Object.fromEntries((loaded.data?.sources ?? []).map((x) => [x.source.toLowerCase(), x]));
-  // 新来源直接写明识别方式与放行方式（取推荐值），卡片上看到的就是它实际用的
-  const engines = { parser: text(defaults.parser) || 'llm', decision: text(defaults.decision) || 'subscription' };
-  const addDraft = (draft: Obj) => {
-    // 接入向导起草的来源单独成一张卡片：已在别的卡片上时从那张卡片里拿掉，卡片空了才删，同时重映射展开与高级设置下标
-    const name = text(draft.bot).trim().toLowerCase();
-    const kept: Obj[] = [];
-    const keptIds: string[] = [];
-    const indexMap = new Map<number, number>();
-    sources.forEach((s, oldIndex) => {
-      const bots = sourceBots(s);
-      const rest = bots.filter((bot) => bot.toLowerCase() !== name);
-      if (rest.length === bots.length) {
-        indexMap.set(oldIndex, kept.length);
-        kept.push(s);
-        keptIds.push(cardIds[oldIndex] ?? nextSourceCardId());
-      } else if (rest.length) {
-        indexMap.set(oldIndex, kept.length);
-        kept.push({ ...s, bot: botValue(rest) });
-        keptIds.push(cardIds[oldIndex] ?? nextSourceCardId());
-      }
-    });
-    const nextIndex = kept.length;
-    const remap = (prev: Set<number>) => new Set([...prev].flatMap((n) => {
-      const mapped = indexMap.get(n);
-      return mapped === undefined ? [] : [mapped];
-    }));
-    setCardIds([...keptIds, nextSourceCardId()]);
-    update('sources', [...kept, { ...engines, ...draft }]);
-    setExpanded((prev) => new Set([...remap(prev), nextIndex]));
-    setOpen(remap);
-  };
-  const wizardDialog = <SourceWizard open={wizard} onOpenChange={setWizard} onAdd={addDraft} />;
-
+  const engines = { parser: text(defaults.parser) || 'regex' };
   const add = () => {
     const index = sources.length;
     update('sources', [...sources, { bot: '', save_to: defaults.save_to, approval_mode: defaults.approval_mode ?? 'manual', ...engines }]);
@@ -361,9 +251,7 @@ export function SourcesTab({ config, catalog, update }: SourcesTabProps) {
         description="填写 Telegram 频道、Bot 或 RSS 标识。rss:film 对应 .env 中的 RSS_FILM_URL。"
         action={(
           <div className="flex flex-wrap justify-center gap-2">
-            <Button variant="outline" onClick={() => setWizard(true)}><Sparkles />用样例消息接入</Button>
             <Button onClick={add}><Plus />添加来源</Button>
-            {wizardDialog}
           </div>
         )}
         className="bg-card"
@@ -378,13 +266,9 @@ export function SourcesTab({ config, catalog, update }: SourcesTabProps) {
           共 <b className="font-semibold tabular-nums text-foreground">{sources.reduce((n, s) => n + Math.max(sourceBots(s).length, 1), 0)}</b> 个来源。每张卡片可以单独设置确认方式与保存位置，一张卡片可以填多个来源、共用它的设置；未设置的项沿用「基础」中的默认规则。
         </p>
         <div className="flex shrink-0 gap-2 self-start sm:self-auto">
-          <Button variant="outline" onClick={() => setWizard(true)} title="贴几条样例消息，AI 起草这个来源的规则并试跑">
-            <Sparkles />用样例消息接入
-          </Button>
           <Button onClick={add}><Plus />添加来源</Button>
         </div>
       </div>
-      {wizardDialog}
       {sources.map((source, i) => (
         <SourceCard
           key={cardIds[i] ?? i}
@@ -396,7 +280,6 @@ export function SourcesTab({ config, catalog, update }: SourcesTabProps) {
           collapsible={sources.length > 1}
           expanded={sources.length === 1 || expanded.has(i)}
           open={open.has(i)}
-          insight={insights[(sourceBots(source)[0] ?? '').toLowerCase()]}
           onExpandToggle={() => toggleExpanded(i)}
           onToggle={() => toggle(i)}
           onChange={patch => update('sources', sources.map((s, n) => (n === i ? prune({ ...s, ...patch }) : s)))}

@@ -1,6 +1,5 @@
-import { useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { CircleAlert, Folder, FolderPlus, FolderSearch, Plus, Send, ShieldCheck, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { CircleAlert, Folder, FolderPlus, FolderSearch, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import DirectoryPicker from '@/components/DirectoryPicker';
 import { Field } from '@/components/app/Field';
@@ -8,30 +7,19 @@ import { Panel } from '@/components/app/Panel';
 import { Select } from '@/components/app/Select';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
 import { approvalLabels } from '@/lib/status';
 import { cn } from '@/lib/utils';
 import { obj, rows, text, type Obj } from '@/lib/values';
-import { RadioCards, SwitchRow } from './fields';
-import { RuleComposer } from './RuleComposer';
-import { APPROVAL_HINTS, APPROVAL_OPTIONS, providerLabel, SUBSCRIPTIONS_ONLY_HINT, type Catalog } from './shared';
-
-const FORWARD_TOKENS: Array<[string, string]> = [
-  ['{title}', '片名'], ['{year}', '年份'], ['{resolution}', '清晰度'], ['{size}', '大小'], ['{link}', '链接'],
-];
+import { RadioCards } from './fields';
+import { APPROVAL_HINTS, APPROVAL_OPTIONS, } from './shared';
 
 interface BasicTabProps {
   config: Obj;
-  catalog: Catalog | null;
   update: (key: string, value: unknown) => void;
   setField: (key: string, name: string, value: unknown) => void;
   /** 目录编号 → 网盘路径；没有的是后台还没记录过的目录。 */
   dirNames: Record<string, string>;
   rememberDir: (id: string, name: string) => void;
-  /** 页面上是否有未保存的修改。 */
-  dirty: boolean;
-  /** 直接保存 AI 起草、用户确认过的配置块；成功返回 true。 */
-  applySections: (sections: Record<string, unknown>, revision: string) => Promise<boolean>;
 }
 
 function Tag({ children, muted }: { children: React.ReactNode; muted?: boolean }) {
@@ -43,17 +31,15 @@ function Tag({ children, muted }: { children: React.ReactNode; muted?: boolean }
   );
 }
 
-export function BasicTab({ config, catalog, update, setField, dirNames, rememberDir, dirty, applySections }: BasicTabProps) {
+export function BasicTab({ config, update, setField, dirNames, rememberDir }: BasicTabProps) {
   const dirs = obj(config.save_dirs);
   const defaults = obj(config.defaults);
-  const forward = obj(config.forward);
   const sources = rows(config.sources);
   const aliases = Object.keys(dirs);
   const [newAlias, setNewAlias] = useState('');
   const [newDir, setNewDir] = useState<{ id: string; name: string } | null>(null);
   const [addError, setAddError] = useState('');
   const [picker, setPicker] = useState<{ alias?: string; cid: string; name: string } | null>(null);
-  const templateRef = useRef<HTMLTextAreaElement>(null);
 
   const dirLabel = (cid: string): string | undefined => (cid === '0' ? '根目录' : dirNames[cid]);
   const usage = (alias: string) => ({
@@ -77,16 +63,6 @@ export function BasicTab({ config, catalog, update, setField, dirNames, remember
     delete next[alias];
     update('save_dirs', next);
   };
-  const insertToken = (token: string) => {
-    const el = templateRef.current;
-    const current = text(forward.template);
-    const start = el?.selectionStart ?? current.length;
-    const end = el?.selectionEnd ?? current.length;
-    setField('forward', 'template', current.slice(0, start) + token + current.slice(end));
-    requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(start + token.length, start + token.length); });
-  };
-  // 默认偏好给放行方式为「AI 按偏好判断」、没写自己偏好的来源用
-  const preferencesActive = sources.some(s => text(s.decision || defaults.decision) === 'llm');
 
   return (
     <div className="space-y-5">
@@ -170,9 +146,6 @@ export function BasicTab({ config, catalog, update, setField, dirNames, remember
         </div>
       </Panel>
 
-      <RuleComposer config={config} dirty={dirty} onApply={applySections} />
-
-      <div className="grid gap-5 xl:grid-cols-2 xl:items-start">
         <Panel icon={ShieldCheck} title="默认处理方式" description="监听来源没有单独设置时，按这里的规则处理新资源。" bodyClassName="p-4 sm:p-5">
           <div className="space-y-5">
             <div className="space-y-1.5">
@@ -183,22 +156,12 @@ export function BasicTab({ config, catalog, update, setField, dirNames, remember
                 onChange={v => setField('defaults', 'approval_mode', v)}
                 options={APPROVAL_OPTIONS.map(v => ({ value: v, label: approvalLabels[v], hint: APPROVAL_HINTS[v] }))}
               />
-              <p className="text-xs leading-5 text-muted-foreground">即使选了 AI 处理，AI 没把握时仍会转给你确认。</p>
+              <p className="text-xs leading-5 text-muted-foreground">自动转存时，识别置信度不足的资源仍会交给你确认。</p>
             </div>
-            <SwitchRow
-              title="仅处理订阅"
-              description={SUBSCRIPTIONS_ONLY_HINT}
-              checked={defaults.subscriptions_only === true}
-              onCheckedChange={v => setField('defaults', 'subscriptions_only', v)}
-            />
-            <SwitchRow
-              title="Bot 通知"
-              description={defaults.bot_notify === false
-                ? '不推送审批卡片与入库通知，在管理台「待审批」处理；转存或整理出问题时仍会提醒'
-                : '通过控制 Bot 推送审批卡片（可直接在 Telegram 确认）与入库通知'}
-              checked={defaults.bot_notify !== false}
-              onCheckedChange={v => setField('defaults', 'bot_notify', v)}
-            />
+            <Field label="默认识别方式" hint="AI 识别需要在「AI 与 TMDB」中配置模型和密钥。">
+              <Select value={text(defaults.parser)} onValueChange={v => setField('defaults', 'parser', v)}
+                options={[{ value: 'regex', label: '规则识别' }, { value: 'llm', label: 'AI 识别' }]} />
+            </Field>
             <Field label="默认保存到">
               <Select
                 value={text(defaults.save_to)}
@@ -206,58 +169,8 @@ export function BasicTab({ config, catalog, update, setField, dirNames, remember
                 options={aliases.map(a => ({ value: a, label: a }))}
               />
             </Field>
-            <Field
-              label="收藏偏好"
-              hint={preferencesActive
-                ? '用大白话告诉 AI 你想要什么，它会据此辅助判断是否转存。'
-                : <>只对放行方式为「{providerLabel('decision', 'llm', catalog)}」的来源生效，目前没有这样的来源；可在 <Link to="/config?tab=sources" className="text-primary-ink hover:underline">监听来源</Link> 的来源卡片上切换。</>}
-            >
-              <Textarea
-                className="min-h-20 bg-card"
-                value={text(defaults.preferences)}
-                onChange={e => setField('defaults', 'preferences', e.target.value)}
-                placeholder="如：只收藏 4K 电影；综艺和广告一律不要；剧集优先内封中字版本"
-              />
-            </Field>
           </div>
         </Panel>
-
-        <Panel icon={Send} title="识别后转发" description="识别出资源后，把整理好的消息另外转发到指定 Bot 或频道；与是否转存成功无关。" bodyClassName="p-4 sm:p-5">
-          <div className="space-y-5">
-            <SwitchRow
-              title="开启转发"
-              description={forward.enabled ? '识别出资源后自动转发一条消息' : '关闭时只转存，不发送转发消息'}
-              checked={Boolean(forward.enabled)}
-              onCheckedChange={v => setField('forward', 'enabled', v)}
-            />
-            <Field label="转发到（Bot 或频道）">
-              <Input className="bg-card" value={text(forward.target)} onChange={e => setField('forward', 'target', e.target.value)} placeholder="@我的归档频道" />
-            </Field>
-            <div className="space-y-1.5">
-              <Field label="消息样式">
-                <Textarea
-                  ref={templateRef}
-                  className="min-h-28 bg-card font-mono text-base leading-6 md:text-xs"
-                  value={text(forward.template)}
-                  onChange={e => setField('forward', 'template', e.target.value)}
-                  placeholder={'{title} ({year}) {resolution}\n{size}\n{link}'}
-                />
-              </Field>
-              <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                <span>点击插入：</span>
-                {FORWARD_TOKENS.map(([token, label]) => (
-                  <button
-                    key={token} type="button" onClick={() => insertToken(token)}
-                    className="min-h-9 rounded-md border border-border bg-muted/60 px-2 py-1.5 transition-colors hover:border-primary/40 hover:text-primary-ink sm:min-h-0 sm:px-1.5 sm:py-0.5"
-                  >
-                    {label} <code className="font-mono text-[11px]">{token}</code>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        </Panel>
-      </div>
 
       {picker ? (
         <DirectoryPicker

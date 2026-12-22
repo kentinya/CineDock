@@ -5,7 +5,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from reelay.core.config import normalize_config
 from reelay.core.registry import discover
 
 
@@ -28,7 +27,6 @@ class TestExternalPlugins(unittest.TestCase):
         self.assertTrue(any("broken.py" in e["source"] for e in registry.load_errors))
         plain = discover(plugin_dirs=[])
         self.assertNotIn("audit_hook", [h.name for h in plain.hooks.get("after_parse", [])])
-
 
 
 class TestReimportedModules(unittest.TestCase):
@@ -59,19 +57,6 @@ class TestBuiltinCatalog(unittest.TestCase):
         registry = discover(plugin_dirs=[])
         self.assertNotIn("dryrun", registry.providers["source"])
         self.assertNotIn("dryrun", registry.providers["storage"])
-
-    def test_catalog_lists_storages_an_extension_cannot_work_with(self):
-        class LocalCopy:  # 只会转存、没有整理用的网盘接口（library）
-            name = "local"
-
-        registry = discover(plugin_dirs=[])
-        registry.add_provider("storage", LocalCopy())
-        hooks = registry.catalog(normalize_config({}))["hooks"]
-        organizer = next(x for x in hooks if x["name"] == "organizer")
-        self.assertEqual(organizer["unsupported_storage"], ["local"])
-        with self.assertRaisesRegex(ValueError, "需要存储提供 library"):
-            registry.validate_config(normalize_config({"defaults": {"storage": "local"}}))
-
 
 
 class TestDeclaredSlots(unittest.TestCase):

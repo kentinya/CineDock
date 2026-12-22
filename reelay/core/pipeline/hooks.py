@@ -8,7 +8,7 @@ import logging
 import math
 import time
 
-from .. import messages, runtime
+from .. import messages
 from ..contracts import PipelineContext, StorageBusy, TaskState, trail_message
 from ..store import _load_ctx
 from .config import _ConfigMixin
@@ -16,7 +16,6 @@ from .config import _ConfigMixin
 log = logging.getLogger("reelay.pipeline")
 LATE_ALERT_SEC = 120  # 告警晚于发生这么久才送达时，注明发生的时间
 DELIVERY_TIMEOUT_SEC = 30  # 单次通知与常规事件投递超时（秒）
-DAILY_DELIVERY_TIMEOUT_SEC = 180  # on_daily 系统事件（追更巡检、AI 日报）超时（秒）
 
 
 class _DeliveryMixin(_ConfigMixin):
@@ -26,34 +25,16 @@ class _DeliveryMixin(_ConfigMixin):
         """跑某挂载点的所有 Hook。返回 False 表示被拦截。"""
         for hook in self.reg.hooks_for(stage, self.task_config(ctx)):
             try:
-                if stage == "after_save" and getattr(hook, "requires_storage", None):
-                    storage = self.reg.get_provider("storage", runtime.storage_name(ctx, self.task_config(ctx)))
-                    missing = self.reg.missing_storage(hook, storage)
-                    if missing:
-                        raise ValueError(f"任务的存储 Provider 不提供 {missing}，无法整理")
-                if stage == "after_save" and hasattr(hook, "prepare"):
-                    with self.scope(ctx):
-                        await hook.prepare(ctx)
-                    self.store.save_task(ctx)  # 整理计划必须先落库
                 with self.scope(ctx):
                     ok = await hook.run(ctx)
                 if ok is False:
                     ctx.log(f"hook 拦截 @{stage}: {hook.__class__.__name__}")
-                    if stage == "after_save" and ctx.result is not None:
-                        ctx.result["verified"] = False
                     return False
             except StorageBusy:
                 raise  # 网盘暂时拒绝一切请求：不是扩展出错，交给 Worker 到点再执行
             except Exception as exc:  # 失败隔离
                 log.warning("hook 异常 @%s %s: %s（已隔离）", stage, hook.__class__.__name__, exc)
                 ctx.log(f"hook 异常 @{stage}: {exc}")
-                if stage == "before_save":
-                    raise RuntimeError(f"转存前置检查失败：{exc}") from exc
-                if stage == "after_save":
-                    ctx.ns("organize")["error"] = str(exc)
-                    if ctx.result is not None:
-                        ctx.result["verified"] = False
-                    return False
         return True
 
     def _stage(self, kind: str, event: str, target: str, ctx: PipelineContext) -> None:
@@ -85,9 +66,6 @@ class _DeliveryMixin(_ConfigMixin):
             self.store.save_task(ctx)
 
     async def notify_all(self, ctx: PipelineContext, event: str, *, persist: bool = True) -> None:
-        # 「Bot 通知」关闭时不推送审批卡片与入库通知（在管理台处理）；需要处理的提醒照常发送。
-        if event in ("pending_approval", "saved") and not ctx.source_rule.get("bot_notify", True):
-            return
         names = self.task_config(ctx).get("providers", {}).get("notify", ["console"])
         for name in names:
             self._stage("notify", event, name, ctx)
@@ -143,10 +121,8 @@ class _DeliveryMixin(_ConfigMixin):
                         self.store.finish_delivery(row["id"], skipped=True)
                         return
                     callback = obj.handle(ctx)
-            timeout = (DAILY_DELIVERY_TIMEOUT_SEC
-                       if row["kind"] == "event" and row["event"] == "on_daily" else DELIVERY_TIMEOUT_SEC)
             with self.scope(cfg):
-                await asyncio.wait_for(callback, timeout=timeout)
+                await asyncio.wait_for(callback, timeout=DELIVERY_TIMEOUT_SEC)
         except Exception as exc:
             category = type(exc).__name__
             seconds = getattr(exc, "seconds", None)

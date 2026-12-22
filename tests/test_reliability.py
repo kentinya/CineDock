@@ -379,22 +379,6 @@ class TestStoreMaintenance(PipelineCase):
         self.assertEqual(keys, {"layout"})
 
 
-class TestSingleApprovalAdvice(ServiceCase):
-    async def test_only_versions_of_the_same_work_are_loaded(self):
-        def pending(msg_id, title, resolution):
-            ctx = message(msg_id=msg_id)
-            ctx.parsed = ParsedResource(is_media=True, title=title, media_type="tv", season=1, episodes=[1],
-                                        resolution=resolution, share_code=f"s{msg_id}")
-            ctx.state = TaskState.PENDING_APPROVAL
-            self.store.save_task(ctx)
-            return ctx
-
-        first, second = pending("1", "剧甲", "1080p"), pending("2", "剧甲", "2160p")
-        pending("3", "剧乙", "1080p")
-        siblings = self.service._version_siblings(first)
-        self.assertEqual(sorted(ctx.task_id for ctx in siblings), sorted([first.task_id, second.task_id]))
-
-
 class TestRejectConflicts(ServiceCase):
     def pending(self) -> PipelineContext:
         ctx = message()
@@ -403,26 +387,6 @@ class TestRejectConflicts(ServiceCase):
         ctx.state = TaskState.PENDING_APPROVAL
         self.store.save_task(ctx)
         return ctx
-
-    async def test_a_task_changed_while_rejecting_is_not_overwritten(self):
-        from reelay.core.service import ConflictError
-        ctx = self.pending()
-        real = self.service.advice_action
-
-        def changed_meanwhile(read, **kwargs):
-            self.store.refresh_snapshot(self.store.get_task(ctx.task_id))  # 另一个页面刚修正过这个任务
-            return real(read, **kwargs)
-
-        with patch.object(self.service, "advice_action", side_effect=changed_meanwhile):
-            with self.assertRaises(ConflictError):
-                await self.service.reject(ctx.task_id)
-        self.assertEqual(self.store.get_task(ctx.task_id).state, TaskState.PENDING_APPROVAL)
-        self.assertEqual(self.store._conn.execute("SELECT COUNT(*) FROM feedback").fetchone()[0], 0)
-
-        await self.service.reject(ctx.task_id)  # 刷新后重试：按最新的内容忽略
-        self.assertEqual(self.store.get_task(ctx.task_id).state, TaskState.SKIPPED)
-        with self.assertRaises(ConflictError):
-            await self.service.reject(ctx.task_id)  # 已经不是待审批
 
 
 class TestRetiredClients(unittest.IsolatedAsyncioTestCase):

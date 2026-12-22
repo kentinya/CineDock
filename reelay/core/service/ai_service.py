@@ -1,4 +1,4 @@
-"""AI 服务：调用记录、获取模型列表、测试连通性、检测推理强度，以及一句话偏好起草规则。"""
+"""AI 服务：获取模型列表、测试连通性和检测推理强度。"""
 from __future__ import annotations
 
 import asyncio
@@ -19,12 +19,6 @@ log = logging.getLogger("reelay.service")
 class AIServiceMixin(ServiceBase):
     """AI 服务设置。"""
 
-    def llm_usage(self, days: int = 30) -> dict[str, Any]:
-        return self.store.llm_usage(time.time() - days * 86400)
-
-    # ------------------------------------------------------------------ #
-    # AI 服务：获取模型列表、测试连通性。用表单里的地址（可以还没保存），密钥用已保存的
-    # ------------------------------------------------------------------ #
     @staticmethod
     def _llm_client_for(base_url: str | None, api_key: str | None = None) -> tuple[Any, str, str]:
         """（客户端, 接口地址, 用的密钥）。已保存的密钥只发给已保存的地址：试别的地址要带上那个地址的密钥。"""
@@ -136,19 +130,3 @@ class AIServiceMixin(ServiceBase):
         record = {"efforts": out, "note": unsupported, "checked_at": time.time()}
         self.store.state_set("llm_efforts", f"{url}|{model}", record)
         return {"model": model, **record}
-
-    # ------------------------------------------------------------------ #
-    # 一句话偏好 → 确定性规则（AI 起草，配置校验，用户确认后经配置接口写入）
-    # ------------------------------------------------------------------ #
-    async def compile_rules(self, text: str, scope: str = "defaults") -> dict[str, Any]:
-        from ..compiler import compile_rules
-        client, model = self._require_ai()
-        cfg = self.get_config()
-        if self.pipeline.config_error:
-            raise ConflictError("配置文件当前无效，先修复原始文件")
-        with self.ai_scope():
-            try:
-                return await compile_rules(client, model, cfg=cfg, scope=scope or "defaults", request=text,
-                                           check=self.pipeline.reg.validate_config)
-            except ai.AIError as exc:
-                raise ConflictError(f"AI 起草规则失败（{exc.category}），请稍后重试") from None

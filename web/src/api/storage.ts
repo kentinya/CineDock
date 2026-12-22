@@ -47,7 +47,7 @@ export interface IAuth115Status {
 export interface IQrStart { uid: string; qrcode_url: string; app_id?: number; app?: string; expires_at: number }
 export interface IQrStatus { status: number; message: string; authenticated: boolean; state?: string }
 
-/** 两种扫码：cookie 是扫码登录（接收分享），oauth 是文件管理授权（改名整理）。 */
+/** 两种扫码：cookie 是扫码登录（接收分享），oauth 是文件管理授权（目录操作）。 */
 export type QrMode = 'cookie' | 'oauth';
 
 const qrBase = (mode: QrMode) => (mode === 'cookie' ? 'auth115/cookie/qr' : 'auth115/oauth/qr');

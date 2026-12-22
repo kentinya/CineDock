@@ -28,7 +28,7 @@ class TaskRepository(Database):
         """事务内写入，返回（新版本号, 新入 Outbox 的投递）；调用方负责提交，并在事务提交成功后
         再调用 ``_mark_staged`` 把它们写回 ctx。"""
         # 只把还没写进 Outbox 的投递意图入库，并在快照里标记 staged：已投递的行过期被清理后，
-        # 再保存同一任务（重试、改识别、重新整理）不会把旧通知和事件重新放进队列。
+        # 再保存同一任务（重试、改识别）不会把旧通知和事件重新放进队列。
         # 先在序列化副本里写入 staged，等外层事务真正 COMMIT 成功后再回写到原 ctx，
         # 这样同事务后续 SQL 或 COMMIT 失败回滚时，不会误把未入库的投递标成已入库。
         fresh = {key: delivery for key, delivery in ctx.meta.get("deliveries", {}).items()
@@ -422,11 +422,10 @@ class TaskRepository(Database):
                 (TaskState.SKIPPED.value, TaskState.REJECTED.value, before)).rowcount
 
     def prune_orphans(self) -> int:
-        """清掉已经没有用的附属记录：已过期的登录会话、任务已被清理的 Bot 审批卡片。返回删除的行数。"""
+        """清理过期的 Web 登录会话。"""
         with self._lock, self._conn:
             sessions = self._conn.execute("DELETE FROM web_sessions WHERE expires_at<?", (time.time(),)).rowcount
-            cards = self._conn.execute("DELETE FROM bot_cards WHERE task_id NOT IN (SELECT task_id FROM tasks)").rowcount
-        return sessions + cards
+        return sessions
 
     @_locked
     def counts_by_state(self) -> dict[str, int]:

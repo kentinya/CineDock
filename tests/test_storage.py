@@ -20,14 +20,12 @@ from urllib3_future.exceptions import MaxRetryError, ReadTimeoutError
 
 from reelay.core import works
 from reelay.providers.storage.auth115 import CredentialStore
-from reelay.core.config import normalize_config
 from reelay.core.contracts import ParsedResource, PipelineContext, RawMessage, StorageBrowseError, StorageBusy, TaskState
 from reelay.core.pipeline import Pipeline
 from reelay.core.registry import Registry, discover
 from reelay.core.service import ConflictError, ManagementService
 from reelay.core.store import Store
 from reelay.core.worker import Worker
-from reelay.plugins.organizer import Organizer
 from reelay.providers import dryrun
 from reelay.providers.storage import cloud, drive, p115
 from reelay.providers.storage.drive import DirectoryMissing, ListingIncomplete, browse_dirs, list_dir
@@ -380,10 +378,8 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         self.store = Store(self.db_path)
         self.credentials = CloudCredentials(self.cloud, Path(self.tempdir.name) / 'credentials.json')
         self.storage = P115Storage(auth=self.credentials)
-        self.organizer = Organizer()
         self.reg = Registry()
         self.reg.add_provider('storage', self.storage)
-        self.reg.add_hook(self.organizer)
         self.cfg = {'save_dirs': {'默认': '1', '新目录': '2'}, 'defaults': {'save_to': '默认'}, 'providers': {'notify': []}}
         self.pipeline = Pipeline(self.reg, self.store, self.cfg)
         self.service = ManagementService(self.store, self.pipeline, config_path=Path(self.tempdir.name) / 'config.yaml')
@@ -415,7 +411,7 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         self.service = ManagementService(self.store, self.pipeline, config_path=Path(self.tempdir.name) / 'config.yaml')
         self.store.recover_interrupted()
 
-    async def test_manifest_and_plan_are_committed_before_remote_writes(self):
+    async def test_manifest_is_committed_before_receive_and_files_are_untouched(self):
         self.cloud.add_share('share', 'Show.S01E01.mkv')
         ctx = self.task()
         def before_receive(code, stage):
@@ -424,18 +420,15 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(stored.ns('storage')['phase'], 'receiving')
             self.assertEqual(stored.ns('storage')['manifest']['staging_cid'], stage)
         def before_mutation(operation, fid):
-            stored = self.store.get_task(ctx.task_id)
-            self.assertEqual(stored.state, TaskState.ORGANIZING)
-            self.assertEqual(int(stored.ns('organize')['plan'][0]['src_id']), fid)
-            self.assertTrue(stored.result['storage_verified'])
+            self.fail(f"Unexpected mutation {operation} on {fid}")
         self.cloud.before_receive = before_receive
         self.cloud.before_mutation = before_mutation
         done = await self.execute(ctx)
         self.assertEqual(done.state, TaskState.DONE)
-        self.assertTrue(done.ns('organize')['applied'])
+        self.assertTrue(done.result['storage_verified'])
         fid = int(done.ns('storage')['landed'][0]['id'])
-        self.assertEqual(self.cloud.items[fid]['name'], '剧集 - S01E01 - 第 1 集.mkv')
-        self.assertEqual(self.cloud.children(done.ns('storage')['manifest']['staging_cid']), [])
+        self.assertEqual(self.cloud.items[fid]['name'], 'Show.S01E01.mkv')
+        self.assertEqual(self.cloud.items[fid]['parent_id'], done.ns('storage')['manifest']['staging_cid'])
 
     async def test_concurrent_shares_own_separate_staging_directories(self):
         self.cloud.add_share('a', 'Alpha.S01E01.mkv')
@@ -501,7 +494,7 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
             fid = self.cloud.items[fid]['parent_id']
         return '/'.join(reversed(parts))
 
-    async def test_multi_season_share_is_received_and_organized_by_season(self):
+    async def test_multi_season_share_retains_original_names(self):
         self.cloud.add_share('pack', 'Show.S01E01.mkv', 'Show.S01E02.mkv', 'Show.S02E01.mkv', 'Show.S02E02.mkv')
         ctx = self.task('pack', episodes=())
         ctx.parsed.season = None
@@ -509,11 +502,9 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         done = await self.execute(ctx)
         self.assertEqual(done.state, TaskState.DONE)
         self.assertEqual((done.parsed.season, done.parsed.episodes), (None, [1, 2]))
-        self.assertEqual(sorted(self.path_of(int(x['id'])) for x in done.ns('storage')['landed']), [
-            '剧集 (2026)/Season 01/剧集 - S01E01 - 第 1 集.mkv', '剧集 (2026)/Season 01/剧集 - S01E02 - 第 2 集.mkv',
-            '剧集 (2026)/Season 02/剧集 - S02E01 - 第 1 集.mkv', '剧集 (2026)/Season 02/剧集 - S02E02 - 第 2 集.mkv'])
+        self.assertEqual(sorted(x['name'] for x in done.ns('storage')['landed']),
+                         ['Show.S01E01.mkv', 'Show.S01E02.mkv', 'Show.S02E01.mkv', 'Show.S02E02.mkv'])
         self.assertEqual(self.store.stored_episode_pairs(works.identity('剧集'), '1', 'p115'), [[1, 1], [1, 2], [2, 1], [2, 2]])
-        self.assertTrue(any('按季分别转存与整理' in line for line in done.trail))
 
         # 另一个分享里 S02E02 已入库，只转存 S03E01；占位同样按（季, 集）
         self.cloud.add_share('next', 'Show.S02E02.mkv', 'Show.S03E01.mkv')
@@ -524,8 +515,7 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(done.state, TaskState.DONE)
         self.assertEqual([x[3] for x in self.cloud.receives()][-1], ['501'])
         self.assertEqual((done.parsed.season, done.parsed.episodes), (3, [1]))
-        self.assertEqual(self.path_of(int(done.ns('storage')['landed'][0]['id'])),
-                         '剧集 (2026)/Season 03/剧集 - S03E01 - 第 1 集.mkv')
+        self.assertEqual(done.ns('storage')['landed'][0]['name'], 'Show.S03E01.mkv')
         self.assertEqual(done.ns('storage')['content_keys'], ['p115:1:episode:剧集|S03|E01'])
 
     async def test_message_scope_only_receives_new_declared_episodes(self):
@@ -1038,12 +1028,6 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
             await self.service.reject(uncertain.task_id)
         self.assertEqual(self.store.get_task(uncertain.task_id).state, TaskState.NEED_MANUAL)
 
-    async def test_ignoring_is_refused_when_files_already_landed(self):
-        ctx, *_ = await self.conflict_task()  # 文件已转存、等待处理整理冲突
-        with self.assertRaises(ConflictError):
-            await self.service.reject(ctx.task_id)
-        self.assertEqual(self.store.get_task(ctx.task_id).state, TaskState.NEED_MANUAL)
-
     async def test_waiting_task_rechecks_episodes_stored_meanwhile(self):
         self.cloud.add_share('a', 'S01E01.mkv', 'S01E02.mkv')
         self.cloud.add_share('b', 'S01E02.mkv', 'S01E03.mkv')
@@ -1076,75 +1060,6 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         show = self.cloud.add(Cloud.directory(0, 1, '剧集 (2026)'), 1)
         season = self.cloud.add(Cloud.directory(0, show['id'], 'Season 01'), show['id'])
         return self.cloud.add({'name': name, 'size': size, 'is_dir': False}, season['id']), season['id']
-
-    def use_conflict(self, strategy):
-        self.cfg = {**self.cfg, 'plugins': {'organizer': {'conflict': strategy}}}
-        self.pipeline = Pipeline(self.reg, self.store, self.cfg)
-
-    async def test_conflict_manual_keeps_both_files_for_review(self):
-        self.cloud.add_share('share', 'Show.S01E01.2160p.mkv')
-        existing, _ = self.existing_library_file()
-        done = await self.execute(self.task())
-        self.assertEqual(done.state, TaskState.NEED_MANUAL)
-        self.assertIn(existing['id'], self.cloud.items)
-
-    async def test_conflict_suffix_keeps_both_files(self):
-        self.use_conflict('suffix')
-        self.cloud.add_share('share', 'Show.S01E01.2160p.mkv')
-        existing, season = self.existing_library_file(name='剧集 - S01E01 - 第 1 集 - 2160p.mkv')
-        done = await self.execute(self.task())
-        self.assertEqual(done.state, TaskState.DONE)
-        names = sorted(x['name'] for x in self.cloud.children(season))
-        self.assertEqual(names, ['剧集 - S01E01 - 第 1 集 - 2160p (2).mkv', '剧集 - S01E01 - 第 1 集 - 2160p.mkv'])
-        self.assertEqual(done.ns('organize')['conflicts'][0]['action'], 'suffix')
-
-    async def test_conflict_suffix_keeps_own_name_when_versions_differ(self):
-        # 文件名带清晰度后，同一集的另一个版本名字不同，仍算冲突，但不必加序号
-        self.use_conflict('suffix')
-        self.cloud.add_share('share', 'Show.S01E01.2160p.mkv')
-        existing, season = self.existing_library_file(name='剧集 - S01E01 - 第 1 集 - 1080p.mkv')
-        done = await self.execute(self.task())
-        self.assertEqual(done.state, TaskState.DONE)
-        names = sorted(x['name'] for x in self.cloud.children(season))
-        self.assertEqual(names, ['剧集 - S01E01 - 第 1 集 - 1080p.mkv', '剧集 - S01E01 - 第 1 集 - 2160p.mkv'])
-        self.assertEqual(done.ns('organize')['conflicts'][0]['action'], 'suffix')
-
-    async def test_other_episodes_and_other_titles_are_not_conflicts(self):
-        self.cloud.add_share('share', 'Show.S01E01.mkv')
-        _, season = self.existing_library_file(name='剧集 - S01E02 - 第 2 集.mkv')
-        self.cloud.add({'name': '别的剧 - S01E01.mkv', 'is_dir': False, 'size': 9}, season)
-        self.cloud.add({'name': '剧集 - S01E01.nfo', 'is_dir': False, 'size': 1}, season)
-        done = await self.execute(self.task())
-        self.assertEqual(done.state, TaskState.DONE)
-        self.assertEqual(done.ns('organize')['conflicts'], [])
-
-    async def test_conflict_skip_discards_new_copy_and_finishes(self):
-        self.use_conflict('skip')
-        self.cloud.add_share('share', 'Show.S01E01.2160p.mkv')
-        existing, season = self.existing_library_file()
-        done = await self.execute(self.task())
-        self.assertEqual(done.state, TaskState.DONE)
-        self.assertEqual([x['id'] for x in self.cloud.children(season)], [existing['id']])
-        self.assertIn(('delete', [int(done.ns('storage')['landed'][0]['id'])]), self.cloud.calls)
-
-    async def test_conflict_upgrade_replaces_lower_quality_file(self):
-        self.use_conflict('upgrade')
-        self.cloud.add_share('share', 'Show.S01E01.2160p.mkv')
-        existing, season = self.existing_library_file(name='剧集 - S01E01 - 第 1 集 - 1080p.mkv', size=500)
-        done = await self.execute(self.task())
-        self.assertEqual(done.state, TaskState.DONE)
-        self.assertNotIn(existing['id'], self.cloud.items)
-        landed = int(done.ns('storage')['landed'][0]['id'])
-        self.assertEqual([x['id'] for x in self.cloud.children(season)], [landed])
-        self.assertEqual(done.ns('organize')['conflicts'][0]['action'], 'upgrade')
-
-    async def test_conflict_upgrade_keeps_better_existing_file(self):
-        self.use_conflict('upgrade')
-        self.cloud.add_share('share', 'Show.S01E01.720p.mkv')
-        existing, season = self.existing_library_file(name='剧集 - S01E01 - 第 1 集 - 2160p.mkv', size=10**9)
-        done = await self.execute(self.task())
-        self.assertEqual(done.state, TaskState.DONE)
-        self.assertEqual([x['id'] for x in self.cloud.children(season)], [existing['id']])
 
     async def test_dedup_is_scoped_to_target_directory(self):
         self.cloud.add_share('share', 'S01E01.mkv')
@@ -1270,7 +1185,7 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(manual.ns('storage')['partial'], {'landed': 1, 'expected': 2, 'missing': ['S01E02.mkv']})
         return ctx, manual.ns('storage')['manifest']['staging_cid']
 
-    async def test_accept_partial_organizes_what_arrived_and_leaves_the_rest_storable(self):
+    async def test_accept_partial_records_only_verified_episodes(self):
         ctx, _ = await self.partial_task()
         await self.service.accept_partial_transfer(ctx.task_id)
         done = await self.execute(ctx)
@@ -1344,14 +1259,8 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
 
     async def test_partial_transfer_that_stops_changing_is_notified_early(self):
         from reelay.core.worker import RECHECK_STABLE_TIMES, RECHECK_WINDOW_SEC
-        sent = []
-
-        async def sender(**kwargs):
-            sent.append(kwargs)
-
         from reelay.providers.notify import ConsoleNotify
         notify = ConsoleNotify()
-        notify.configure(sender=sender)
         self.reg.add_provider('notify', notify)
         self.cfg = {**self.cfg, 'providers': {'notify': ['console']}}
         self.pipeline = Pipeline(self.reg, self.store, self.cfg)
@@ -1372,9 +1281,6 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((manual.state, manual.ns('storage')['auto_recheck']['notified']), (TaskState.NEED_MANUAL, True))
         self.assertEqual(notices(), 1)
         await deliver_all(self.pipeline)
-        self.assertIn('需要处理</b>：转存只到了 1/2 个文件，多次复查都没有变化\n<blockquote>缺 1 个文件：\nS01E02.mkv</blockquote>',
-                      sent[-1]['text'])
-        self.assertIn(('✅ 按已到的 1 个继续', f'ap:{ctx.task_id}'), sent[-1]['buttons'][0])
         self.assertEqual(await worker.recheck_transfers(now + 1), 1)  # 后台继续复查
         await self.execute(ctx)
         self.assertEqual(await worker.recheck_transfers(now + RECHECK_WINDOW_SEC * 2), 0)  # 24 小时到了也不再提醒
@@ -1385,13 +1291,7 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         """115 接受了转存请求，暂存目录却一直是空的：以前要等 24 小时才提醒，现在连续几次核验结果一样就提醒。"""
         from reelay.core.worker import RECHECK_STABLE_TIMES
         from reelay.providers.notify import ConsoleNotify
-        sent = []
-
-        async def sender(**kwargs):
-            sent.append(kwargs)
-
         notify = ConsoleNotify()
-        notify.configure(sender=sender)
         self.reg.add_provider('notify', notify)
         self.cfg = {**self.cfg, 'providers': {'notify': ['console']}}
         self.pipeline = Pipeline(self.reg, self.store, self.cfg)
@@ -1417,9 +1317,6 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await worker.recheck_transfers(now), 0)  # 第 3 次核验结果仍一样：提前提醒，这一轮不复查
         self.assertEqual(notices(), 1)
         await deliver_all(self.pipeline)
-        self.assertIn('需要处理</b>：转存请求发出后，多次复查结果都没有变化\n'
-                      '<blockquote>暂存目录有 0 项，与转存清单的 1 个文件不一致</blockquote>', sent[-1]['text'])
-        self.assertIn(('🔍 核验转存', f'rc:{ctx.task_id}'), sent[-1]['buttons'][0])
         self.assertEqual(await worker.recheck_transfers(now + 1), 1)  # 后台继续复查
         await self.execute(ctx)
         self.assertEqual(notices(), 1)  # 只提醒一次
@@ -1452,10 +1349,9 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         stage = manual.ns('storage')['manifest']['staging_cid']
         self.cloud.add(self.cloud.shares['share'][1], stage)  # 115 在后台落地了剩下的文件
         self.assertEqual(await worker.recheck_transfers(first + 2 * RECHECK_FIRST_SEC + 1), 1)
-        with self.assertLogs('reelay.pipeline', 'INFO') as logs:
-            done = await self.execute(ctx)
+        done = await self.execute(ctx)
         self.assertEqual(done.state, TaskState.DONE)
-        self.assertTrue(any(f'任务 {ctx.task_id}' in line and '已入库' in line for line in logs.output))
+        self.assertTrue(done.result["verified"])
         self.assertEqual(len(self.cloud.receives()), 1)
         self.assertTrue(any('自动只读核验转存（第 2 次）' in line for line in done.trail))
         self.assertEqual(notices(ctx.task_id), 0)  # 复查通过，整个过程没有打扰
@@ -1497,172 +1393,8 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.store.saved_share('share', '1', 'p115'))
         self.assertFalse(any(x[0] == 'rename' for x in self.cloud.calls))
 
-    async def test_restart_with_persisted_organizing_plan_does_not_receive_again(self):
-        self.cloud.add_share('share', 'S01E01.mkv')
-        ctx = self.task()
-        original_run = self.organizer.run
-        async def crash_before_organize(context):
-            raise asyncio.CancelledError('模拟整理阶段进程退出')
-        self.organizer.run = crash_before_organize
-        with self.assertRaises(asyncio.CancelledError):
-            await self.execute(ctx)
-        stored = self.store.get_task(ctx.task_id)
-        self.assertEqual(stored.state, TaskState.ORGANIZING)
-        self.assertTrue(stored.ns('organize')['plan'])
-        self.organizer.run = original_run
-        self.reopen()
-        self.assertEqual((await self.execute(ctx)).state, TaskState.DONE)
-        self.assertEqual(len(self.cloud.receives()), 1)
-
-    async def test_partial_organizing_replay_uses_actual_file_id_and_location(self):
-        self.cloud.add_share('share', 'S01E01.mkv')
-        self.cloud.fail_move_after_effect = True
-        ctx = self.task()
-        manual = await self.execute(ctx)
-        self.assertEqual(manual.state, TaskState.NEED_MANUAL)
-        self.assertTrue(manual.result['storage_verified'])
-        self.assertFalse(manual.result['verified'])
-        await self.service.requeue_organize(ctx.task_id)
-        self.assertEqual((await self.execute(ctx)).state, TaskState.DONE)
-        self.assertEqual(len(self.cloud.receives()), 1)
-        self.assertEqual(len([x for x in self.cloud.calls if x[0] == 'rename']), 1)
-        self.assertEqual(len([x for x in self.cloud.calls if x[0] == 'move']), 1)
-
-    async def test_target_folder_moved_away_during_organizing_is_recreated(self):
-        """媒体服务器在整理途中把目标目录整个移走：重新建目录再整理一次，不卡住、也不转人工。"""
-        self.cloud.add_share('share', 'S01E01.mkv')
-        moved = []
-
-        def media_server_moves_folder(cid, offset):
-            item = self.cloud.items.get(cid)
-            if not moved and item and item.get('is_dir') and item['name'].startswith('Season'):
-                show = item['parent_id']
-                moved.extend([self.cloud.items.pop(cid)['id'], self.cloud.items.pop(show)['id']])
-
-        self.cloud.before_listing = media_server_moves_folder
-        done = await self.execute(self.task())
-        self.assertEqual(done.state, TaskState.DONE)
-        self.assertTrue(moved)
-        fid = int(done.ns('storage')['landed'][0]['id'])
-        season = self.cloud.items[self.cloud.items[fid]['parent_id']]
-        self.assertNotIn(season['id'], moved)  # 在新建的目录里
-        self.assertEqual(self.cloud.items[season['parent_id']]['parent_id'], 1)
-        self.assertTrue(any('重新建目录' in line for line in done.trail))
-
-    async def test_name_conflict_keeps_both_files_and_requires_manual(self):
-        self.cloud.add_share('share', 'S01E01.mkv')
-        folder = self.cloud.add(Cloud.directory(0, 1, '剧集 (2026)'), 1)
-        season = self.cloud.add(Cloud.directory(0, folder['id'], 'Season 01'), folder['id'])
-        existing = self.cloud.add({'name': '剧集 - S01E01 - 第 1 集.mkv', 'is_dir': False, 'size': 9}, season['id'])
-        manual = await self.execute(self.task())
-        self.assertEqual(manual.state, TaskState.NEED_MANUAL)
-        fid = int(manual.result['landed'][0]['id'])
-        self.assertEqual(self.cloud.items[fid]['name'], 'S01E01.mkv')
-        self.assertEqual(self.cloud.items[fid]['parent_id'], manual.result['staging_cid'])
-        self.assertEqual(self.cloud.items[existing['id']]['size'], 9)
-
-    async def conflict_task(self):
-        """库里已有 S01E01（名称不带版本信息），本次转存同一集：默认策略转人工，记下两份文件。"""
-        self.cloud.add_share('share', 'Show.S01E01.2160p.mkv')
-        existing, season = self.existing_library_file(size=9)
-        ctx = self.task()
-        manual = await self.execute(ctx)
-        self.assertEqual(manual.state, TaskState.NEED_MANUAL)
-        conflict = manual.ns('organize')['pending_conflict']
-        landed = int(manual.ns('storage')['landed'][0]['id'])
-        self.assertEqual((conflict['existing']['id'], conflict['existing']['name'], conflict['incoming']['id']),
-                         (str(existing['id']), '剧集 - S01E01 - 第 1 集.mkv', str(landed)))
-        self.assertNotIn(('delete', [landed]), self.cloud.calls)
-        return ctx, existing, season, landed
-
-    async def test_conflict_choice_delete_new_copy(self):
-        ctx, existing, season, landed = await self.conflict_task()
-        await self.service.requeue_organize(ctx.task_id, conflict='skip')
-        done = await self.execute(ctx)
-        self.assertEqual(done.state, TaskState.DONE)
-        self.assertNotIn(landed, self.cloud.items)
-        self.assertEqual([x['id'] for x in self.cloud.children(season)], [existing['id']])
-        self.assertEqual(done.ns('organize')['conflicts'][-1]['action'], 'skip')
-        self.assertFalse({'pending_conflict', 'resolve'} & set(done.ns('organize')))
-        self.assertEqual(len(self.cloud.receives()), 1)
-
-    async def test_conflict_choice_overwrite_library_file(self):
-        ctx, existing, season, landed = await self.conflict_task()
-        await self.service.requeue_organize(ctx.task_id, conflict='replace')
-        done = await self.execute(ctx)
-        self.assertEqual(done.state, TaskState.DONE)
-        self.assertNotIn(existing['id'], self.cloud.items)
-        self.assertEqual([(x['id'], x['name']) for x in self.cloud.children(season)],
-                         [(landed, '剧集 - S01E01 - 第 1 集 - 2160p.mkv')])
-        self.assertEqual(done.ns('organize')['conflicts'][-1]['action'], 'replace')
-        self.assertIn('覆盖保存', '\n'.join(done.trail))
-
-    async def test_conflict_choice_requires_a_pending_conflict(self):
-        self.cloud.add_share('share', 'S01E01.mkv')
-        self.cloud.fail_move_after_effect = True
-        ctx = self.task()
-        self.assertEqual((await self.execute(ctx)).state, TaskState.NEED_MANUAL)
-        with self.assertRaises(ConflictError):
-            await self.service.requeue_organize(ctx.task_id, conflict='replace')
-        with self.assertRaises(ValueError):
-            await self.service.requeue_organize(ctx.task_id, conflict='keep')
-
-    async def test_conflict_choice_cannot_change_directory(self):
-        ctx, *_ = await self.conflict_task()
-        with self.assertRaises(ConflictError):  # 处理冲突时换目录，选的那份文件就不是同一个位置了
-            await self.service.requeue_organize(ctx.task_id, conflict='skip', save_dir_alias='新目录')
-
-    async def test_overwrite_with_lost_delete_response_resumes_without_deleting_again(self):
-        ctx, existing, season, landed = await self.conflict_task()
-        await self.service.requeue_organize(ctx.task_id, conflict='replace')
-        self.cloud.fail_delete = 'after'
-        manual = await self.execute(ctx)
-        self.assertEqual(manual.state, TaskState.NEED_MANUAL)
-        self.assertNotIn(existing['id'], self.cloud.items)  # 旧文件其实已删掉
-        await self.service.requeue_organize(ctx.task_id)  # 再点「重新整理」：旧文件已不在，直接整理
-        done = await self.execute(ctx)
-        self.assertEqual(done.state, TaskState.DONE)
-        self.assertEqual([x['id'] for x in self.cloud.children(season)], [landed])
-        self.assertEqual(self.cloud.calls.count(('delete', [existing['id']])), 1)
-
-    async def test_delete_new_copy_is_verified_and_retried_when_unclear(self):
-        ctx, existing, season, landed = await self.conflict_task()
-        await self.service.requeue_organize(ctx.task_id, conflict='skip')
-        self.cloud.fail_delete = 'ignore'  # 返回成功却没删：读回发现
-        manual = await self.execute(ctx)
-        self.assertEqual(manual.state, TaskState.NEED_MANUAL)
-        self.assertIn('读回', manual.ns('organize')['error'])
-        self.assertIn(landed, self.cloud.items)
-        await self.service.requeue_organize(ctx.task_id)  # 已决定删除：续跑时再删一次并读回
-        done = await self.execute(ctx)
-        self.assertEqual(done.state, TaskState.DONE)
-        self.assertNotIn(landed, self.cloud.items)
-        self.assertEqual([x['id'] for x in self.cloud.children(season)], [existing['id']])
-
-    async def test_false_success_from_move_is_detected_by_readback(self):
-        self.cloud.add_share('share', 'S01E01.mkv')
-        self.cloud.ignore_move = True
-        manual = await self.execute(self.task())
-        self.assertEqual(manual.state, TaskState.NEED_MANUAL)
-        self.assertIn('读回', manual.ns('organize')['error'])
-
-    async def test_reorganize_resolves_changed_alias_to_new_cid(self):
-        self.cloud.add_share('share', 'S01E01.mkv')
-        self.cloud.fail_move_after_effect = True
-        ctx = self.task()
-        await self.execute(ctx)
-        await self.service.requeue_organize(ctx.task_id, save_dir_alias='新目录')
-        done = await self.execute(ctx)
-        self.assertEqual(done.save_dir_cid, '2')
-        fid = int(done.result['landed'][0]['id'])
-        season = self.cloud.items[self.cloud.items[fid]['parent_id']]
-        title = self.cloud.items[season['parent_id']]
-        self.assertEqual(title['parent_id'], 2)
-        self.assertEqual(done.state, TaskState.DONE)
-        self.assertEqual(len(self.cloud.receives()), 1)
-
-    async def test_dry_run_storage_transfers_and_organizes_in_memory(self):
-        """模拟存储：转存与整理都在内存网盘里真实执行并读回核验，不初始化 115 客户端。"""
+    async def test_dry_run_storage_verifies_in_memory(self):
+        """模拟存储：转存都在内存网盘里真实执行并读回核验，不初始化 115 客户端。"""
         with patch('p115client.P115Client', side_effect=AssertionError('不允许初始化真实客户端')):
             registry = discover()
             storage = dryrun.install(registry)
@@ -1675,13 +1407,12 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
             await pipeline.execute_save(ctx)
         self.assertEqual(ctx.state, TaskState.DONE)
         self.assertTrue(ctx.result['storage_verified'])
-        self.assertEqual(storage.drive.tree(library), [  # 默认按二级分类：保存目录下是「剧集/其他剧集」
-            '剧集/', '    其他剧集/', '        剧集 (2026)/', '            Season 01/',
-            '                剧集 - S01E01 - 第 1 集 - 1080p.mkv', '                剧集 - S01E02 - 第 2 集 - 1080p.mkv'])
+        manifest = ctx.ns('storage')['manifest']
+        self.assertEqual(len(storage.drive.iterdir(int(manifest['staging_cid']))), 2)
         self.assertEqual(self.cloud.calls, [])
 
     async def test_worker_drains_parse_then_save_and_duplicate_tasks(self):
-        from reelay.providers.decision import DefaultDecision, SubscriptionDecision
+        from reelay.providers.decision import DefaultDecision
         class Parser:
             name = 'fake'
             async def parse(self, ctx):
@@ -1690,7 +1421,6 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
                                       season=1, episodes=[1], share_code='share')
         self.reg.add_provider('parser', Parser())
         self.reg.add_provider('decision', DefaultDecision())
-        self.reg.add_provider('decision', SubscriptionDecision())  # 默认决策
         self.pipeline.cfg['defaults'].update({'parser': 'fake', 'approval_mode': 'auto'})
         self.cloud.add_share('share', 'S01E01.mkv')
         for msg_id in ('a', 'b'):
@@ -1748,36 +1478,6 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(task, timeout=2)
         self.assertLess(time.monotonic() - t0, 1.0)
 
-    async def test_batch_organize_caches_target_dir_and_runs_cleanup_off_event_loop(self):
-        """同一季多集整理只列一次目标季目录，且 _cleanup 在工作线程中执行不阻塞事件循环。"""
-        import threading
-        self.cloud.add_share('share', 'S01E01.mkv', 'S01E02.mkv', 'S01E03.mkv', 'S01E04.mkv')
-        main_thread = threading.current_thread().ident
-        cleanup_threads = []
-        orig_cleanup = self.organizer._cleanup
-
-        def spy_cleanup(ctx, drive):
-            cleanup_threads.append(threading.current_thread().ident)
-            return orig_cleanup(ctx, drive)
-
-        season_listings = []
-        orig_before = self.cloud.before_listing
-
-        def count_season_listings(cid, offset):
-            item = self.cloud.items.get(cid)
-            if item and item.get('is_dir') and item['name'] == 'Season 01':
-                season_listings.append(cid)
-            if orig_before:
-                orig_before(cid, offset)
-
-        self.cloud.before_listing = count_season_listings
-        with patch.object(self.organizer, '_cleanup', spy_cleanup):
-            done = await self.execute(self.task(episodes=(1, 2, 3, 4)))
-        self.assertEqual(done.state, TaskState.DONE)
-        self.assertEqual(len(season_listings), 1)  # 4 集整理到同一 Season 01，只列一次目录
-        self.assertEqual(len(cleanup_threads), 1)
-        self.assertNotEqual(cleanup_threads[0], main_thread)  # 清理在工作线程运行
-
     async def test_cancellation_waits_for_inflight_remote_thread(self):
         from reelay.core.io import run_blocking
         started, release = threading.Event(), threading.Event()
@@ -1804,7 +1504,7 @@ def ed2k(name, size=1412118844, digest="5cb8d06865e9eec6fec50acf81818cde"):
 
 
 class TestCloudDownload(unittest.IsolatedAsyncioTestCase):
-    """只有电驴链接的资源：交给 115 云下载到独占暂存目录，按链接里的文件名与大小核对，再照常整理入库。"""
+    """只有电驴链接的资源：交给 115 云下载到独占暂存目录，按链接里的文件名与大小核对，保留原文件名。"""
 
     setUp, tearDown, execute = TestTransferRecovery.setUp, TestTransferRecovery.tearDown, TestTransferRecovery.execute
 
@@ -1824,14 +1524,53 @@ class TestCloudDownload(unittest.IsolatedAsyncioTestCase):
     def cloud_calls(self, kind):
         return [c for c in self.cloud.calls if c[0] == kind]
 
-    async def test_file_115_already_has_lands_at_once_and_is_organized(self):
+    async def test_rss_ed2k_download_and_telegram_share_use_same_movie_history(self):
+        from reelay.core import secret_store, tmdb
+        from reelay.plugins import jellyfin
+        from reelay.providers import rss
+        from tests.fakes import ingest
+
+        reg = discover()
+        reg.providers["storage"]["p115"] = self.storage
+        self.pipeline = Pipeline(reg, self.store, {
+            **self.cfg, "plugins": {"jellyfin": {"enabled": True}},
+            "defaults": {"parser": "regex", "approval_mode": "auto", "save_to": "默认"},
+            "sources": [{"bot": "rss:film"}, {"bot": "@movies"}],
+        }, require_inventory=True)
+        self.store.state_set("jellyfin", "inventory", {
+            **jellyfin.inventory([]), "fingerprint": jellyfin.connection()[-1],
+            "version": "1", "scanned_at": time.time(),
+        })
+        name = "Arrival.2016.1080p.mkv"
+        link = ed2k(name)["url"]
+        xml = f"""<rss version="2.0"><channel><item><title>Arrival (2016) 1080p</title>
+          <description><![CDATA[<a href="{link}">离线下载</a>]]></description></item></channel></rss>"""
+        first = PipelineContext(next(rss.entries("rss:film", xml.encode())))
+        duplicate = PipelineContext(RawMessage("@movies", "2", "Arrival (2016) 1080p https://115.com/s/abc123"))
+        hit = {"id": 329865, "title": "Arrival", "release_date": "2016-01-01", "_kind": "movie", "_score": 1}
+        with secret_store.override(tmdb_api_key="fake"), patch.object(tmdb, "best_match", return_value=(hit, [])), \
+                patch.object(tmdb, "details", return_value={}):
+            await ingest(self.pipeline, first)
+            self.assertEqual(first.state, TaskState.QUEUED, first.trail)
+            done = await self.execute(first)
+            self.assertEqual(done.state, TaskState.DONE, done.trail)
+            self.assertEqual(done.result["via"], "cloud_download")
+            self.assertEqual(done.result["saved_files"], [name])
+            self.cloud.add_share("abc123", name)
+            await ingest(self.pipeline, duplicate)
+            other = await self.execute(duplicate)
+            self.assertEqual(other.state, TaskState.SKIPPED, other.trail)
+        self.assertEqual(len(self.cloud_calls("cloud_add")), 1)
+        self.assertEqual(self.cloud.receives(), [])
+
+    async def test_file_115_already_has_lands_at_once_with_original_name(self):
         done = await self.execute(self.task())
         self.assertEqual(done.state, TaskState.DONE)
         stage = done.ns("storage")["manifest"]["staging_cid"]
         self.assertEqual(self.cloud_calls("cloud_add"), [("cloud_add", self.HASH, stage)])  # 加到独占暂存目录
         self.assertEqual(done.result["via"], "cloud_download")
         fid = int(done.ns("storage")["landed"][0]["id"])
-        self.assertEqual(self.cloud.items[fid]["name"], "斗罗大陆Ⅱ绝世唐门 - S01E177 - 第 177 集 - 2160p H265 DDP.mkv")
+        self.assertEqual(self.cloud.items[fid]["name"], self.DOULUO)
         self.assertEqual(self.cloud.cloud_tasks, {})  # 核验通过后删掉任务记录（不删文件）
         self.assertEqual(self.cloud_calls("cloud_del")[-1], ("cloud_del", [self.HASH], 0))
 
@@ -2507,15 +2246,6 @@ class TestDirectoryReads(unittest.TestCase):
                                              'data': [{'fid': '7', 'fn': 'S1', 'fc': '0', 'pid': '12'}]}
         result = browse_dirs(credentials(client), '12', 0, 1)
         self.assertEqual((result['next_offset'], result['total_entries']), (1, 1))  # 没回报总数：这一页满了就再翻
-
-    def test_invalid_templates_rejected(self):
-        for template in [
-            '../{{ title }}{{ fileExt }}', '{{ title.__class__ }}/{{ fileExt }}',
-            '{{ title }}/{{ season|pad2 }}.{{ missing }}', '/{{ title }}{{ fileExt }}',
-            '{missing}/{ext}', '{{ title }}.{{ ext }}',  # 旧变量名不再支持
-        ]:
-            with self.assertRaises(ValueError):
-                normalize_config({'plugins': {'organizer': {'naming': {'tv': template}}}})
 
 
 class TestFetchRetryBackoff(unittest.TestCase):

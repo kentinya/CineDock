@@ -21,22 +21,26 @@ from reelay.core.registry import Registry, discover
 SAMPLE = {
     "system": {"save_dirs": {"剧集": "2", "默认": "1"}, "defaults": {"save_to": "默认"},
                "tmdb": {"language": "en-US"}, "sources": [{"bot": "@a"}]},
-    "plugins": {"organizer": {"conflict": "skip"}, "daily_report": {"enabled": True, "narrative": False}},
+    "plugins": {"jellyfin": {"enabled": True}},
 }
 
 
 class TestFileStructure(unittest.TestCase):
-    def test_layout_settings_are_validated(self):
-        for organizer, message in (({"layout": "flat"}, "layout"),
-                                   ({"type_dirs": {"movie": "电影/外语", "tv": "剧集", "anime": ""}}, "单层文件夹名"),
-                                   ({"type_dirs": {"movie": "", "tv": "剧集", "anime": ""}}, "非空")):
-            with self.subTest(organizer=organizer), self.assertRaisesRegex(ValueError, message):
-                normalize_config({"plugins": {"organizer": organizer}})
+    def test_legacy_preferences_do_not_turn_into_unrestricted_auto_saves(self):
+        cfg = normalize_config({
+            "defaults": {"subscriptions_only": True, "decision": "subscription"},
+            "sources": [{"bot": "@test", "approval_mode": "auto"}],
+            "plugins": {"organizer": {"enabled": True}, "jellyfin": {"enabled": True}},
+        })
+        self.assertEqual(cfg["sources"][0]["approval_mode"], "manual")
+        self.assertEqual(cfg["defaults"]["decision"], "default")
+        self.assertNotIn("organizer", cfg["plugins"])
+        self.assertNotIn("subscriptions_only", cfg["defaults"])
 
     def test_file_round_trip_keeps_the_same_config(self):
         cfg = normalize_config(SAMPLE)
-        self.assertEqual((cfg["tmdb"]["language"], cfg["plugins"]["organizer"]["conflict"]), ("en-US", "skip"))
-        self.assertIn("tv", cfg["plugins"]["organizer"]["naming"])  # 内置插件补齐默认设置
+        self.assertEqual(cfg["tmdb"]["language"], "en-US")
+        self.assertTrue(cfg["plugins"]["jellyfin"]["enabled"])
         data = to_file(cfg)
         self.assertEqual(set(data), {"system", "plugins"})
         with self.assertRaisesRegex(ValueError, "无法识别的配置项：audit"):
@@ -53,41 +57,25 @@ class TestFileStructure(unittest.TestCase):
 
     def test_new_sections_are_validated(self):
         for bad in ({"llm": {"base_url": "ftp://x"}}, {"llm": {"model": " "}}, {"tmdb": {"timeout": 0}},
-                    {"telegram": {"owner_id": "abc"}}, {"runtime": {"concurrency": 0}},
+                    {"telegram": {"backfill_limit": -1}}, {"runtime": {"concurrency": 0}},
                     {"runtime": {"log_level": "TRACE"}}, {"p115": {"share_qps": 0}},
-                    {"plugins": {"organizer": {"enabled": "yes"}}}, {"plugins": {"organizer": True, "x": 1}},
+                    {"plugins": {"jellyfin": {"enabled": "yes"}}}, {"plugins": {"jellyfin": True, "x": 1}},
                     {"system": {"defaults": {}}, "defaults": {}}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 normalize_config(bad)
-        cfg = normalize_config({"telegram": {"owner_id": 12345}, "llm": {"base_url": "https://api.example.com/v1/"}})
-        self.assertEqual((cfg["telegram"]["owner_id"], cfg["llm"]["base_url"]), ("12345", "https://api.example.com/v1"))
+        cfg = normalize_config({"llm": {"base_url": "https://api.example.com/v1/"}})
+        self.assertEqual(cfg["llm"]["base_url"], "https://api.example.com/v1")
 
     def test_plugin_switch_and_field_paths(self):
         registry = discover()
         opt_in = types.SimpleNamespace(name="opt_in", default_enabled=False)  # 默认关闭的扩展
         self.assertFalse(Registry.is_enabled(opt_in, normalize_config({})))
         self.assertTrue(Registry.is_enabled(opt_in, normalize_config({"plugins": {"opt_in": {"enabled": True}}})))
-        catalog = registry.catalog(normalize_config({}))
-        daily = next(x for x in catalog["events"] if x["name"] == "daily_report")
-        self.assertEqual((daily["config_section"], daily["fields"][0]["path"]),
-                         ("plugins.daily_report", "plugins.daily_report.narrative"))
-        with self.assertRaises(ValueError):  # 插件字段按声明的类型校验
-            registry.validate_config(normalize_config({"plugins": {"daily_report": {"narrative": "no"}}}))
+        self.assertEqual(set(registry.providers["decision"]), {"default"})
+        self.assertEqual(set(registry.providers["parser"]), {"llm", "regex"})
 
 
 class TestPluginSettings(unittest.TestCase):
-    def test_builtin_plugin_settings_live_in_the_plugin_directory(self):
-        # 内置插件的默认设置与校验在 reelay/plugins/<名>/settings.py，core 按目录找到它们
-        from reelay.core.registry import builtin_settings
-        from reelay.plugins.organizer import settings
-        self.assertIs(builtin_settings()["organizer"], settings)
-        organizer = normalize_config({})["plugins"]["organizer"]
-        self.assertEqual(organizer, settings.DEFAULTS)
-        with self.assertRaisesRegex(ValueError, "conflict"):
-            normalize_config({"plugins": {"organizer": {"conflict": "keep"}}})
-        with self.assertRaisesRegex(ValueError, "naming.movie"):
-            normalize_config({"plugins": {"organizer": {"naming": {"movie": "{{ title.__class__ }}{{ fileExt }}"}}}})
-
     def test_builtin_settings_does_not_import_plugins_without_settings_module(self):
         """读配置调用 builtin_settings 时，不能提前导入没有 settings.py 的内置插件并触发 @register。"""
         import importlib
@@ -105,26 +93,8 @@ class TestPluginSettings(unittest.TestCase):
                 found = registry.builtin_settings()
         finally:
             registry.builtin_settings.cache_clear()
-        self.assertEqual(set(found), {"organizer", "local_library"})
-        self.assertEqual(set(imported), {
-            "reelay.plugins",
-            "reelay.plugins.organizer.settings",
-            "reelay.plugins.local_library.settings",
-        })
-
-    def test_extensions_bound_to_a_storage_reject_other_storages(self):
-        class LocalStorage:
-            name = "local"
-
-        registry = discover()
-        registry.add_provider("storage", LocalStorage())
-        cfg = normalize_config({"save_dirs": {"默认": "1"}, "sources": [{"bot": "@local", "storage": "local"}]})
-        with self.assertRaisesRegex(ValueError, "媒体库整理需要存储提供 library，local 没有"):
-            registry.validate_config(cfg)
-        catalog = {item["name"]: item for item in registry.catalog(cfg)["hooks"]}
-        self.assertEqual(catalog["organizer"]["unsupported_storage"], ["local"])  # 管理台据此提示
-        cfg["plugins"]["organizer"]["enabled"] = False
-        registry.validate_config(cfg)
+        self.assertEqual(found, {})
+        self.assertEqual(set(imported), {"reelay.plugins"})
 
 
 class TestEnsureConfig(unittest.TestCase):
@@ -133,10 +103,10 @@ class TestEnsureConfig(unittest.TestCase):
             path = Path(root) / "data" / "config.yaml"
             ensure_config(path)
             cfg = load_config(path)
-            self.assertTrue(cfg["runtime"]["transfer_only"])
+            self.assertNotIn("transfer_only", cfg["runtime"])
             self.assertTrue(cfg["plugins"]["jellyfin"]["enabled"])
-            self.assertFalse(cfg["plugins"]["organizer"]["enabled"])
-            self.assertFalse(cfg["plugins"]["update_check"]["enabled"])
+            self.assertNotIn("organizer", cfg["plugins"])
+            self.assertNotIn("update_check", cfg["plugins"])
             self.assertEqual(cfg["providers"]["notify"], [])
             discover().validate_config(cfg)
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)

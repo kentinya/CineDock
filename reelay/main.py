@@ -3,7 +3,7 @@
 用法::
 
     python -m reelay.main --dry-run     # 模拟运行：样例消息 → 识别 → 审批 → 转存 → 核验，全在内存里
-    python -m reelay.main               # 正常运行：Telegram 监听 + Worker + 控制 Bot 长驻
+    python -m reelay.main               # 正常运行：Telegram 监听 + Worker 长驻
 
 --dry-run 用内置默认配置、模拟消息源与内存网盘（见 ``providers/dryrun.py``），不读本机的配置与密钥，
 不访问网络，走的是与正常运行相同的识别、选集与核验逻辑。
@@ -16,18 +16,15 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
-import os
-import sys
 import time
 
-from .core import logsetup, messages, paths, upgrade
+from .core import logsetup, paths
 from .core.bootstrap import open_service
 from .core.config import load_env, normalize_config, source_bots
 from .core.contracts import PipelineContext, RawMessage, TaskState
 from .core.pipeline import Pipeline
 from .core.registry import discover
 from .core.store import Store
-from .core.supervise import Tolerance
 from .core.worker import Worker
 
 
@@ -43,8 +40,6 @@ async def _run_dry() -> int:
     storage = dryrun.install(reg)
     dirs = {alias: str(storage.drive.mkdir(0, alias)) for alias in ("电影", "剧集", "动漫")}
     cfg = normalize_config({
-        "runtime": {"transfer_only": True},
-        "plugins": {"organizer": {"enabled": False}, "update_check": {"enabled": False}},
         "save_dirs": {**dirs, "默认": "0"},
         "providers": {"source": "dryrun", "notify": ["console"]},
         "defaults": {"parser": "regex", "storage": "dryrun"},
@@ -57,7 +52,7 @@ async def _run_dry() -> int:
     })
     reg.validate_config(cfg)
     store = Store(":memory:")
-    pipeline = Pipeline(reg, store, cfg)
+    pipeline = Pipeline(reg, store, cfg, require_inventory=True)
     # 模拟空媒体库，整个冒烟过程不联网，也不读取生产凭据。
     class EmptyLibrary:
         name = "jellyfin"
@@ -152,12 +147,9 @@ async def _source_loop(pipeline: Pipeline, emit, *, poll_interval: float = 1) ->
                     raise RuntimeError("消息源意外停止")
                 if hasattr(source, "configure"):
                     source.configure([bot for item in pipeline.cfg["sources"] for bot in source_bots(item)])
-                pipeline.sources_ready = getattr(source, "backfill_done", True)
                 if getattr(source, "backfilled", 0) > backfilled:
                     count, backfilled = source.backfilled - backfilled, source.backfilled
-                    pipeline.store.stage_notice(
-                        "backfill", f"📥 已补拉停机或断开期间的 {count} 条消息。补拉的消息不逐条推送确认卡片，"
-                        "点下方按钮查看需要确认的资源。", pipeline.notify_targets(), buttons=messages.PENDING_BUTTONS)
+                    logging.getLogger("reelay").info("补拉 %s 条消息", count)
                 health = source.health() if hasattr(source, "health") else {"status": "unobserved"}
                 down_for = float(health.pop("down_for", 0) or 0)  # 每秒都在变，不写进心跳
                 pipeline.store.heartbeat("source", provider=name, config_revision=pipeline.revision, **health)
@@ -197,21 +189,9 @@ async def _source_loop(pipeline: Pipeline, emit, *, poll_interval: float = 1) ->
             finally:
                 pipeline.store.heartbeat("source", provider=name, status=status, error=error)
 
-
-RESTART = 75  # _run_live 的返回值：源码部署一键升级后，原地重启加载新代码
-RESTART_POLL_SEC = 3
-
-
-async def _restart_watch(store: Store, since: float) -> None:
-    """管理台一键升级后请求重启时返回（见 core/upgrade.py）。"""
-    while not upgrade.restart_requested(store, since):
-        await asyncio.sleep(RESTART_POLL_SEC)
-
-
 async def _run_live() -> int:
     from .providers.rss import listen_rss
     load_env(str(paths.ENV_FILE))
-    started = time.time()
     service = open_service()
     store, pipeline = service.store, service.pipeline
     reg, cfg = pipeline.reg, pipeline.cfg
@@ -219,49 +199,22 @@ async def _run_live() -> int:
     log.info("已注册：%s", reg.summary())
     for name in reg.unclaimed_sections(cfg):
         log.warning("配置 %s 没有对应的插件，已忽略", name)
-    from .control.bot import ControlBot
-    bot = ControlBot(service)
     tasks = []
     try:
-        await bot.start()  # 连不上（含还没配置）也不抛出：由 run_forever 接着连，在管理台填好后自动上线
-        console = reg.providers.get("notify", {}).get("console")
-        if console and hasattr(console, "configure"):
-            console.configure(sender=bot.send)  # 没配置 Bot 时 send 只记日志
-
         async def emit(raw: RawMessage) -> None:
             await pipeline.accept(PipelineContext(raw=raw))
 
         worker = Worker(pipeline, store, concurrency=cfg["runtime"]["concurrency"])
-        pipeline.hold_daily(900)  # 日报等启动补拉的消息解析完再发，最多等 15 分钟
 
         async def sweep_loop() -> None:
-            sweep, beat = Tolerance("审批超时扫描"), Tolerance("控制 Bot 心跳")
-            interval = SWEEP_INTERVAL_SEC
             while True:
-                try:
-                    await pipeline.sweep_approval_timeouts()
-                except Exception as exc:  # noqa: BLE001 - 下一个周期再扫；连续失败才让进程退出
-                    sweep.failed(exc)
-                else:
-                    sweep.ok()
-                # 每秒记录连接观察，审批扫描仍按配置间隔进行。
-                for _ in range(interval + 1):
-                    try:
-                        store.heartbeat("control_bot", **bot.health())
-                    except Exception as exc:  # noqa: BLE001
-                        beat.failed(exc)
-                    else:
-                        beat.ok()
-                    await asyncio.sleep(1)
+                await pipeline.sweep_approval_timeouts()
+                await asyncio.sleep(SWEEP_INTERVAL_SEC)
 
-        watch = asyncio.create_task(_restart_watch(store, started))
-        tasks = [watch, *(asyncio.create_task(coro) for coro in (
-            _source_loop(pipeline, emit), listen_rss(pipeline, emit), worker.run(), sweep_loop(), bot.run_forever(),
-        ))]
+        tasks = [asyncio.create_task(coro) for coro in (
+            _source_loop(pipeline, emit), listen_rss(pipeline, emit), worker.run(), sweep_loop(),
+        )]
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        if watch in done:
-            log.info("已升级到新版本，主进程重启")
-            return RESTART  # 与收到 SIGTERM 一样取消其余任务、关闭连接后再重启
         for task in done:
             await task
         raise RuntimeError("常驻服务意外停止")
@@ -269,10 +222,7 @@ async def _run_live() -> int:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        try:
-            await bot.close()
-        finally:
-            store.close()
+        store.close()
 
 
 def main() -> None:
@@ -295,9 +245,6 @@ def main() -> None:
         code = asyncio.run(run_with_signals())
     except KeyboardInterrupt:
         code = 0
-    if code == RESTART:
-        logging.shutdown()
-        os.execv(sys.executable, sys.orig_argv)  # 同样的解释器与参数（python -m reelay.main / reelay）
     raise SystemExit(code)
 
 

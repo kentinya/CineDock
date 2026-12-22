@@ -148,7 +148,7 @@ class EventBus:
         names = ("counts", "deliveries", "runtime", "tasks")
         if self._last_signature is None:
             return list(names), signature
-        changed = [name for name, cur, prev in zip(names, signature, self._last_signature) if cur != prev]
+        changed = [name for name, cur, prev in zip(names, signature, self._last_signature, strict=True) if cur != prev]
         return changed, signature
 
 

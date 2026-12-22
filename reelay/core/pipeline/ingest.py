@@ -1,9 +1,8 @@
 """阶段 1 与阶段 2：消息接收、识别解析、确定性置信度、决策与审批回调。"""
 from __future__ import annotations
 
-from .. import confidence, ignored, subscriptions
+from .. import confidence
 from ..contracts import Decision, PipelineContext, TaskState
-from ..media import planned_pairs
 from .hooks import _DeliveryMixin
 
 
@@ -63,12 +62,7 @@ class _IngestMixin(_DeliveryMixin):
 
         # 决策只看确定性信号算出的置信度；TMDB 等补全 Hook 已在上面跑完。
         confidence.apply(ctx)
-        blocked = ignored.match(self.store.ignored_works(), ctx.parsed, ctx.meta.get("tmdb", {}))
-        if blocked:
-            ctx.decision = Decision.SKIP
-            ctx.log(f"你已设置不再接收《{blocked['title']}》，直接忽略")
-        else:
-            ctx.decision = await self.decide(ctx)
+        ctx.decision = await self.decide(ctx)
         ctx.log(f"决策 = {ctx.decision.value}")
 
         if ctx.decision == Decision.SKIP:
@@ -97,29 +91,15 @@ class _IngestMixin(_DeliveryMixin):
         self.store.save_task(ctx)
 
     async def decide(self, ctx: PipelineContext) -> Decision:
-        """正式识别与测试预览共用的决策入口：订阅白名单不能被放行方式或自定义决策器绕过。"""
-        if ctx.source_rule.get("subscriptions_only"):
-            p = ctx.parsed
-            # 明确指定季时，转存本就只取该季；没指定则按读取到的资源范围核对每一季。
-            seasons = {p.season} if p and p.season is not None else {season for season, _ in planned_pairs(ctx)}
-            active = [item for item in self.store.subscriptions() if not item.get("finished")]
-            if not seasons or not all(subscriptions.match(active, p, ctx.meta.get("tmdb", {}),
-                                                          seasons={season}, auto_only=False) for season in seasons):
-                ctx.log("仅处理订阅：未匹配到覆盖资源所属季的有效订阅，直接忽略")
-                return Decision.SKIP
-            if p.season is None and len(seasons) == 1:
-                # 即使审批模式为 auto，也不能顺带转存分享中的其他未订阅季。
-                p.season = next(iter(seasons))
-                ctx.log(f"仅处理订阅：转存范围限定为第 {p.season} 季")
         decider = self.reg.get_provider("decision", ctx.source_rule.get("decision", self.cfg["defaults"]["decision"]))
         with self.scope(ctx):
             decision = await decider.decide(ctx)
         if decision == Decision.SAVE and ctx.meta.get("parse", {}).get("fallback"):
             return Decision.ASK
-        if decision == Decision.SAVE and self.task_config(ctx)["runtime"].get("transfer_only"):
-            if not ctx.parsed or not ctx.parsed.share_code:
+        if decision == Decision.SAVE and self.services.require_inventory:
+            if not ctx.parsed or not (ctx.parsed.share_code or ctx.parsed.ed2k):
                 return Decision.SKIP
             if not ctx.meta.get("tmdb", {}).get("matched"):
-                ctx.log("仅转存模式要求 TMDB 匹配，暂不自动放行")
+                ctx.log("自动转存要求 TMDB 匹配，暂不自动放行")
                 return Decision.ASK
         return decision

@@ -232,15 +232,14 @@ class TestMultiStorageDecoupling(PipelineCase):
         self.assertEqual(parsed.link_code(), "cloudx:abc")
         self.assertEqual(parsed.raw_fields["share_url"], "https://cloudx.example/s/abc")  # 通知里展示的原链接
 
-    async def test_end_to_end_pipeline_organize_and_worker_with_string_id_storage(self):
+    async def test_end_to_end_pipeline_and_worker_with_string_id_storage(self):
         reg = discover()
         storage = FakeCloudDriveStorage("folder_media_root")
         reg.add_provider("storage", storage)
         cfg = normalize_config({
             "save_dirs": {"默认": "folder_media_root"},
             "defaults": {"storage": "cloudx", "save_to": "默认", "parser": "regex", "approval_mode": "auto"},
-            "plugins": {"tmdb_enrich": {"enabled": False}, "share_probe": {"enabled": False},
-                        "organizer": {"layout": "none"}},
+            "plugins": {"tmdb_enrich": {"enabled": False}, "share_probe": {"enabled": False}},
         })
         pipeline = Pipeline(reg, self.store, cfg)
         ctx = message("《星际旅人》(2026) S01E01 1080p https://cloudx.example/s/cx_ep01",
@@ -251,10 +250,9 @@ class TestMultiStorageDecoupling(PipelineCase):
 
         await pipeline.execute_save(ctx)
         self.assertEqual(ctx.state, TaskState.DONE)
-        # 整理已在字符串 ID 网盘上建目录、移动重命名并清除了空暂存目录
         names = [item["name"] for item in storage.drive.items.values() if not item["is_dir"]]
-        self.assertEqual(names, ["星际旅人 - S01E01 - 第 1 集 - 1080p.mkv"])
-        self.assertFalse(any(item["name"].startswith(".reelay-") for item in storage.drive.items.values()))
+        self.assertEqual(names, ["Show.2026.S01E01.1080p.mkv"])
+        self.assertTrue(any(item["name"].startswith(".reelay-") for item in storage.drive.items.values()))
 
         # Worker 探活与风控冷却使用 CloudX 自己的键与文案
         worker = Worker(pipeline, self.store)
@@ -272,7 +270,7 @@ class TestMultiStorageDecoupling(PipelineCase):
         worker.check_cooldown()
         recovered = [json.loads(r[0])["text"] for r in self.store._conn.execute(
             "SELECT snapshot FROM outbox WHERE event='recovered'")]
-        self.assertEqual(recovered[-1], "✅ CloudX 风控冷却结束，转存与整理继续执行")
+        self.assertEqual(recovered[-1], "✅ CloudX 风控冷却结束，转存继续执行")
 
 
 class TestMultiStorageWebBrowse(WebCase):

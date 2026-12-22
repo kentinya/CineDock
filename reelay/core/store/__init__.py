@@ -2,11 +2,9 @@
 from __future__ import annotations
 
 from .base import DEDUP_EPISODE, DEDUP_MESSAGE, DEDUP_SHARE, SYSTEM_TASK, _dump_ctx, _load_ctx
-from .cards import CardRepository
 from .configs import ConfigSnapshotRepository
 from .dedup import DedupRepository
 from .feedback import FeedbackRepository
-from .follow import FollowRepository
 from .health import HealthRepository
 from .migrations import MIGRATIONS, SCHEMA_VERSION
 from .reports import ReportRepository
@@ -19,7 +17,7 @@ __all__ = ["Store", "DEDUP_EPISODE", "DEDUP_MESSAGE", "DEDUP_SHARE", "MIGRATIONS
 
 
 class Store(DedupRepository, ReportRepository, HealthRepository, PluginStateRepository, SessionRepository,
-            FeedbackRepository, SourceRepository, FollowRepository, ConfigSnapshotRepository, CardRepository):
+            FeedbackRepository, SourceRepository, ConfigSnapshotRepository):
     """线程安全的 SQLite 封装：各领域的读写方法来自对应的仓储，连接与锁来自 ``Database``。
 
     每个仓储都继承 ``Database``；用到其他仓储的方法时继承那个仓储（去重与统计依赖任务表，告警依赖 Outbox）。

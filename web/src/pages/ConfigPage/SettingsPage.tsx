@@ -66,9 +66,8 @@ export default function SettingsPage() {
           </TabsList>
           <TabsContent value="common">
             <BasicTab
-              config={config} catalog={catalog} update={update} setField={setField}
+              config={config} update={update} setField={setField}
               dirNames={draft.dirNames} rememberDir={draft.rememberDir}
-              dirty={draft.dirty} applySections={draft.applySections}
             />
           </TabsContent>
           <TabsContent value="sources">

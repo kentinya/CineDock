@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, patch
 import httpx2
 
 from reelay.core.contracts import Decision, TaskState
+from reelay.core.pipeline import Pipeline
 from reelay.core.registry import discover
 from reelay.plugins import jellyfin
 from reelay.providers import dryrun, rss
@@ -16,11 +17,11 @@ class TestInbox(PipelineCase):
         super().setUp()
         reg = discover()
         self.storage = dryrun.install(reg)
-        self.pl = self.pipeline({
-            "runtime": {"transfer_only": True}, "save_dirs": {"默认": "1"},
+        self.pl = Pipeline(reg, self.store, {
+            "save_dirs": {"默认": "1"},
             "defaults": {"storage": "dryrun", "decision": "default", "approval_mode": "auto"},
-            "plugins": {"jellyfin": {"enabled": True}, "organizer": {"enabled": False}},
-        }, reg)
+            "plugins": {"jellyfin": {"enabled": True}},
+        }, require_inventory=True)
         self.set_inventory([])
 
     def set_inventory(self, items):
@@ -41,15 +42,14 @@ class TestInbox(PipelineCase):
     async def test_two_sources_one_movie_one_write(self):
         a, b = self.task("1"), self.task("2")
         b.raw.source = "rss:film"
-        with patch.object(self.storage, "save", wraps=self.storage.save) as save, \
-                patch.object(self.pl, "_organize", new_callable=AsyncMock) as organize:
+        with patch.object(self.storage, "save", wraps=self.storage.save) as save:
             await asyncio.gather(self.pl.execute_save(a), self.pl.execute_save(b))
             for task in (a, b):
                 if task.state == TaskState.QUEUED:
                     await self.pl.execute_save(task)
             self.assertEqual({a.state, b.state}, {TaskState.DONE, TaskState.SKIPPED})
             self.assertEqual(save.await_count, 1)
-            organize.assert_not_awaited()
+            self.assertFalse(hasattr(self.storage.drive, "move"))
         self.assertTrue(self.store.seen("movie", "dryrun:1:movie:100"))
         self.assertEqual(len(self.storage.drive.iterdir(1)), 1)
         other = self.task("3", tmdb=101)
@@ -71,6 +71,35 @@ class TestInbox(PipelineCase):
         manifest = new.meta["storage"]["manifest"]
         self.assertEqual(manifest["episodes"], [8])
         self.assertEqual(self.storage.drive.iterdir(manifest["staging_cid"])[0]["name"], manifest["files"][0]["name"])
+
+    async def test_ed2k_pack_skips_jellyfin_and_verified_share_episodes(self):
+        from reelay.core.parse_rules import parse_ed2k
+
+        self.set_inventory([
+            {"Type": "Series", "Id": "s", "Name": "剧", "ProviderIds": {"Tmdb": "100"}},
+            {"Type": "Episode", "SeriesId": "s", "ParentIndexNumber": 1, "IndexNumber": 1},
+        ])
+        old = self.task("1", [2])
+        await self.pl.execute_save(old)
+        pack = self.task("2", [1, 2, 3])
+        pack.parsed.share_code = None
+        pack.parsed.ed2k = parse_ed2k("", [
+            f"ed2k://|file|Show.S01E0{i}.1080p.mkv|1000000000|{i:032x}|/" for i in range(1, 4)
+        ])
+        await self.pl.execute_save(pack)
+        self.assertEqual(pack.state, TaskState.DONE, pack.trail)
+        self.assertEqual(pack.result["saved_files"], ["Show.S01E03.1080p.mkv"])
+        share = self.task("3", [3])
+        await self.pl.execute_save(share)
+        self.assertEqual(share.state, TaskState.SKIPPED)
+
+    async def test_legacy_config_cannot_skip_jellyfin(self):
+        self.pl.apply_config({**self.pl.cfg, "runtime": {"transfer_only": False},
+                              "plugins": {"jellyfin": {"enabled": False}}})
+        task = self.task("1")
+        await self.pl.execute_save(task)
+        self.assertEqual(task.state, TaskState.PENDING_APPROVAL)
+        self.assertEqual(self.storage.drive.iterdir(1), [])
 
     async def test_movie_exists_or_index_missing(self):
         self.set_inventory([{"Type": "Movie", "Id": "m", "Name": "电影", "ProviderIds": {"Tmdb": "100"}}])
@@ -119,6 +148,27 @@ class TestInbox(PipelineCase):
             data = await jellyfin.read_library(client, "http://mock", ["lib"])
         self.assertEqual([item["work"]["tmdb"] for item in data["movies"]], ["movie:1", "movie:2"])
 
+    async def test_telegram_ai_ed2k_preserves_file_and_keeps_link_local(self):
+        from reelay.core import secret_store, tmdb
+        from tests.fakes import FakeAI, ingest, media, message
+
+        model = FakeAI(media())
+        self.pl.reg.get_provider("parser", "llm")._client = model
+        self.pl.apply_config({**self.pl.cfg, "sources": [{"bot": "@tv", "parser": "llm"}]})
+        digest = "0123456789abcdef" * 2
+        ctx = message("剧 (2026) S01E03 1080p", urls=[f"ed2k://|file|Show.S01E03.mkv|2000000000|{digest}|/"],
+                      source="@tv")
+        hit = {"id": 100, "name": "剧", "first_air_date": "2026-01-01", "_kind": "tv", "_score": 1}
+        with secret_store.override(tmdb_api_key="fake"), patch.object(tmdb, "best_match", return_value=(hit, [])), \
+                patch.object(tmdb, "details", return_value={}):
+            await ingest(self.pl, ctx)
+        self.assertTrue(model.calls)
+        self.assertNotIn(digest, str(model.calls))
+        self.assertEqual(ctx.state, TaskState.QUEUED, ctx.trail)
+        await self.pl.execute_save(ctx)
+        self.assertEqual(ctx.state, TaskState.DONE, ctx.trail)
+        self.assertEqual(ctx.result["saved_files"], ["Show.S01E03.mkv"])
+
     async def test_rss_to_automatic_transfer(self):
         from reelay.core import secret_store, tmdb
         from reelay.core.contracts import PipelineContext
@@ -154,10 +204,9 @@ class TestInbox(PipelineCase):
             with self.assertRaises(OSError):
                 await self.pl.execute_save(ctx)
         ctx.state = TaskState.STORED
-        with patch.object(self.storage, "save", new_callable=AsyncMock) as save, \
-                patch.object(self.pl, "_organize", new_callable=AsyncMock) as organize:
+        with patch.object(self.storage, "save", new_callable=AsyncMock) as save:
             await self.pl.execute_save(ctx)
             save.assert_not_awaited()
-            organize.assert_not_awaited()
+            self.assertFalse(hasattr(self.storage.drive, "move"))
         self.assertEqual(self.store.get_task(ctx.task_id).state, TaskState.DONE)
         self.assertTrue(self.store.seen("movie", "dryrun:1:movie:100"))

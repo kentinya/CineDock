@@ -1,10 +1,9 @@
-"""定时巡检：审批超时清扫与每日系统事件（on_daily）。"""
+"""定时巡检：审批超时清扫与每日清理。"""
 from __future__ import annotations
 
 import time
 
-from .. import messages
-from ..contracts import PipelineContext, RawMessage, TaskState
+from ..contracts import TaskState
 from .hooks import _DeliveryMixin
 
 
@@ -55,7 +54,7 @@ class _ScheduleMixin(_DeliveryMixin):
             handled += 1
         if style == "digest" and reminded:
             self.store.stage_notice("approval_digest", self._approval_digest(reminded, exhausted, now),
-                                    self.notify_targets(), event="digest", buttons=messages.PENDING_BUTTONS)
+                                    self.notify_targets(), event="digest")
         return handled
 
     @staticmethod
@@ -79,39 +78,16 @@ class _ScheduleMixin(_DeliveryMixin):
         return "\n".join(lines)
 
     # ------------------------------------------------------------------ #
-    # 每日系统事件：日报、追更巡检等扩展订阅 on_daily
+    # 每日清理
     # ------------------------------------------------------------------ #
-    def hold_daily(self, seconds: float, now: float | None = None) -> None:
-        """启动时调用：消息源补拉完、补拉的消息解析完之前不发日报，否则会少算停机期间的
-        消息；最多推迟 seconds 秒，消息源迟迟连不上时照常发送。"""
-        self.sources_ready = False
-        self._daily_hold_until = (time.time() if now is None else now) + seconds
-
-    def _daily_on_hold(self, now: float) -> bool:
-        if self._daily_hold_until is None or now >= self._daily_hold_until:
-            return False
-        if self.sources_ready and not self.store.counts_by_state().get(TaskState.RECEIVED.value, 0):
-            self._daily_hold_until = None  # 启动补拉已全部处理，之后不再检查
-            return False
-        return True
-
     async def emit_daily(self, now: float | None = None) -> bool:
-        """到达 schedule.daily_hour 后每天发一次 on_daily；返回本次是否发出。"""
+        """每天清理过期的任务和消息记录，保留转存历史。"""
         now = time.time() if now is None else now
         local = time.localtime(now)
         today = time.strftime("%Y-%m-%d", local)
         hour = self.cfg["schedule"]["daily_hour"]
         if local.tm_hour < hour or self.store.state_get("kernel", "daily_event") == today:
             return False
-        if self._daily_on_hold(now):
-            return False
-        ctx = PipelineContext(raw=RawMessage(source="system", msg_id=f"daily-{today}", text=""),
-                              task_id=f"daily-{today}")
-        ctx.meta["system"] = {"event": "on_daily", "date": today,
-                              "summary": self.store.summary_since(now - 86400)}
-        self.stamp_config(ctx)
-        await self.emit("on_daily", ctx, persist=False)
-        self.store.stage_system_event(ctx)
         self.store.state_set("kernel", "daily_event", today)
         self.store.prune_llm_calls(now - 90 * 86400)  # AI 调用记录保留 90 天
         # 已投递的通知与事件保留 7 天（排查用），投递失败的保留 30 天

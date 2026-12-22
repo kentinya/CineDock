@@ -7,8 +7,8 @@
 
 运行时内部表示把 ``system`` 平铺到顶层（``cfg["defaults"]`` 等），插件配置在
 ``cfg["plugins"][名称]``；只在读写文件时套上或拆掉 ``system``（见 ``from_file`` / ``to_file``）。
-内置插件的默认设置与校验在插件目录的 ``settings.py``。密钥不在这里，见 ``core/secret_store.py``；
-追剧订阅与不再接收的作品是用户数据，在数据库里（``Store.subscriptions`` / ``Store.ignored_works``）。
+内置插件的默认设置与校验在插件目录的 ``settings.py``。密钥不在这里，见 ``core/secret_store.py``。
+
 """
 from __future__ import annotations
 
@@ -34,31 +34,26 @@ DEFAULT_LLM_BASE = "https://api.openai.com/v1"  # llm.base_url 留空时 OpenAI 
 
 _DEFAULT_CONFIG: dict[str, Any] = {
     "save_dirs": {"电影": "0", "剧集": "0", "动漫": "0", "默认": "0"},
-    "forward": {"enabled": False, "target": "", "template": "{title} ({year}) {resolution}\n{link}"},
     "providers": {"source": "telegram", "notify": ["console"]},
-    # approval_mode：manual 人工确认 / auto AI 处理；bot_notify：是否推送审批卡片与入库通知（与确认方式无关）
-    "defaults": {"approval_mode": "manual", "bot_notify": True, "subscriptions_only": False,
-                 "parser": "llm", "decision": "subscription",
+    # approval_mode：manual 人工确认 / auto 自动转存
+    "defaults": {"approval_mode": "manual",
+                 "parser": "llm", "decision": "default",
                  "storage": "p115", "save_to": "默认", "confidence_threshold": 0.5,
                  "llm_response_format": "json_schema", "episodes_from": "share"},
     "sources": [],
     "approval": {"timeout_hours": 24, "on_timeout": "remind", "reminder": "digest", "max_reminders": 3},
     "schedule": {"daily_hour": 9},
-    # AI 能力：人工裁决回流、转人工前的方案兜底、收件箱建议与自动审批建议
-    "ai": {"examples": 3, "history": 20, "assist": True, "advice": True,
-           "suggest_auto": {"min_decisions": 20, "approve_rate": 0.9, "max_correct_rate": 0.1}},
-    # 同一集多个版本时的偏好（收件箱推荐版本与洗版共用），顺序即优先级
-    "release": {"prefer_subtitles": ["chs", "cht"], "prefer_audio": [], "hdr": "any", "prefer_sources": []},
+    "ai": {"examples": 3, "assist": True},
     # OpenAI 兼容接口；密钥在 secrets.json；reasoning_effort 留空不传
     "llm": {"base_url": "", "model": DEFAULT_LLM_MODEL, "reasoning_effort": ""},
-    # TMDB：识别后的元数据补全、订阅找剧与缺集追更共用；base_url 留空用官方地址
+    # TMDB：识别后的元数据补全；base_url 留空用官方地址
     "tmdb": {"base_url": "", "language": "zh-CN", "timeout": 10},
-    # Telegram：控制 Bot 只服务 owner_id；重连后按来源补拉停机期间的消息；断开多久告警
-    "telegram": {"owner_id": "", "backfill_limit": 200, "backfill_max_days": 7, "alert_after_sec": 120},
+    # Telegram：重连后按来源补拉停机期间的消息；断开多久告警
+    "telegram": {"backfill_limit": 200, "backfill_max_days": 7, "alert_after_sec": 120},
     # 主进程：并发转存数（重启生效）、日志级别、已忽略与已拒绝任务保留多少天（0 表示一直保留）
     "runtime": {"concurrency": 3, "log_level": "INFO", "task_retention_days": 180},
-    # 网络代理：Telegram、TMDB、AI 服务、GitHub（检查更新）各自是否走代理（115 始终直连）；代理密码在 secrets.json
-    "proxy": {"url": "", "telegram": True, "tmdb": True, "ai": True, "github": True},
+    # 网络代理：Telegram、TMDB、AI 服务各自是否走代理（115 始终直连）；代理密码在 secrets.json
+    "proxy": {"url": "", "telegram": True, "tmdb": True, "ai": True},
     "plugins": {},
 }
 # 内核自己的系统配置键；Provider 还可以声明自己的系统配置段（如 115 存储的 p115），见 system_keys
@@ -127,18 +122,14 @@ def write_config(path: str | Path, cfg: dict) -> None:
 
 
 def ensure_config(path: str | Path | None = None) -> None:
-    """首次启动时写出默认配置；已存在时不动。各入口程序启动时调用（主进程、Web、MCP、登录与评测工具）。"""
+    """首次启动时写出默认配置；已存在时不动。各入口程序启动时调用（主进程、Web与登录工具）。"""
     target = Path(path or paths.CONFIG)
     if not target.exists():
         write_config(target, normalize_config({
-            "runtime": {"transfer_only": True},
             "providers": {"notify": []},
-            "defaults": {"parser": "regex", "approval_mode": "auto", "decision": "default", "bot_notify": False},
+            "defaults": {"parser": "regex", "approval_mode": "auto", "decision": "default"},
             "plugins": {
                 "jellyfin": {"enabled": True},
-                **{name: {"enabled": False} for name in (
-                    "organizer", "daily_report", "episode_tracker", "update_check", "failure_explainer",
-                )},
             },
         }))
 
@@ -201,6 +192,8 @@ def normalize_config(data: Any) -> dict[str, Any]:
     if any(type(key) is not str for key in data):
         raise ValueError("配置根节点的键必须是字符串")
     data = from_file(data)
+    data.pop("forward", None)
+    data.pop("release", None)
     sections = _provider_sections()
     unknown = set(data) - set(system_keys()) - {"plugins"}
     if unknown:
@@ -209,7 +202,7 @@ def normalize_config(data: Any) -> dict[str, Any]:
     # 目录列表是完整映射；不偷偷补回已删除的 CID=0 占位目录。
     if "save_dirs" in data:
         cfg["save_dirs"] = copy.deepcopy(data["save_dirs"])
-    for key in ("save_dirs", "defaults", "forward", "providers", "plugins", "approval", "schedule", "ai", "release",
+    for key in ("save_dirs", "defaults", "providers", "plugins", "approval", "schedule", "ai",
                 "llm", "tmdb", "telegram", "runtime", "proxy", *sections):
         if not isinstance(cfg[key], dict):
             raise ValueError(f"{key} 必须是对象")
@@ -235,6 +228,26 @@ def normalize_config(data: Any) -> dict[str, Any]:
     # 目录 ID 的格式因存储而异，由存储 Provider 在 Registry.validate_config 里校验（见 validate_dir_id）
     cfg["save_dirs"] = normalized_dirs
     dirs = normalized_dirs
+    # 旧版的收藏偏好或订阅限制不能被静默放宽为自动转存。
+    rules = [cfg["defaults"], *cfg["sources"]]
+    restricted = any(isinstance(rule, dict) and (rule.get("subscriptions_only") or rule.get("decision") == "llm")
+                     for rule in rules)
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        if restricted:
+            rule["approval_mode"] = "manual"
+        if rule.get("decision") in ("llm", "subscription"):
+            rule["decision"] = "default"
+        for obsolete in ("forward", "bot_notify", "subscriptions_only", "preferences"):
+            rule.pop(obsolete, None)
+    for obsolete in ("organizer", "episode_tracker", "update_check", "daily_report", "failure_explainer",
+                     "local_library", "telegraph_links"):
+        cfg["plugins"].pop(obsolete, None)
+    for obsolete in ("history", "advice", "suggest_auto"):
+        cfg["ai"].pop(obsolete, None)
+    cfg["telegram"].pop("owner_id", None)
+    cfg["proxy"].pop("github", None)
     _normalize_plugins(cfg["plugins"])
     prov = cfg["providers"]
     if not isinstance(prov.get("source"), str) or not prov["source"]:
@@ -243,7 +256,6 @@ def normalize_config(data: Any) -> dict[str, Any]:
         raise ValueError("providers.notify 必须是 Provider 名称数组")
     if len(set(prov["notify"])) != len(prov["notify"]):
         raise ValueError("providers.notify 不能重复")
-    _validate_forward(cfg["forward"])
     _validate_rule(cfg["defaults"], dirs, "defaults")
     bots = set()
     for i, source in enumerate(cfg["sources"]):
@@ -263,10 +275,6 @@ def normalize_config(data: Any) -> dict[str, Any]:
                 raise ValueError(f"来源 {bot} 重复：一个来源只能出现在一张卡片里")
             bots.add(bot.lower())
         _validate_rule(merge_config(cfg["defaults"], source), dirs, label)
-        if "forward" in source:
-            if not isinstance(source["forward"], dict):
-                raise ValueError(f"{label}.forward 必须是对象")
-            _validate_forward(merge_config(cfg["forward"], source["forward"]))
     approval = cfg["approval"]
     hours = approval.get("timeout_hours")
     if type(hours) not in (int, float) or not math.isfinite(hours) or hours <= 0:
@@ -281,8 +289,6 @@ def normalize_config(data: Any) -> dict[str, Any]:
     if type(hour) is not int or not 0 <= hour <= 23:
         raise ValueError("schedule.daily_hour 必须是 0 到 23 的整数")
     _validate_ai(cfg["ai"])
-    from .release import validate_preferences
-    validate_preferences(cfg["release"])
     _validate_services(cfg)
     for name, (_, normalize) in sections.items():
         normalize(cfg[name])
@@ -331,18 +337,11 @@ def _validate_services(cfg: dict) -> None:
         raise ValueError(f"llm.reasoning_effort 必须为 {'、'.join(e for e in REASONING_EFFORTS if e)} 之一，留空表示不传")
     _number(cfg["tmdb"], "timeout", "tmdb", 1, 60)
     telegram = cfg["telegram"]
-    owner = telegram.get("owner_id")
-    if type(owner) is int and owner > 0:
-        telegram["owner_id"] = str(owner)
-    elif type(owner) is not str or (owner.strip() and not owner.strip().isdecimal()):
-        raise ValueError("telegram.owner_id 必须是数字 ID，留空表示不启用控制 Bot")
-    telegram["owner_id"] = telegram["owner_id"].strip()
     _number(telegram, "backfill_limit", "telegram", 0, 5000, integer=True)
     _number(telegram, "backfill_max_days", "telegram", 0, 365)
     _number(telegram, "alert_after_sec", "telegram", 10, 86400, integer=True)
     _number(cfg["runtime"], "concurrency", "runtime", 1, 20, integer=True)
-    if type(cfg["runtime"].get("transfer_only", False)) is not bool:
-        raise ValueError("runtime.transfer_only 必须为布尔值")
+    cfg["runtime"].pop("transfer_only", None)  # 旧开关已废弃，生产入口始终要求库存就绪。
     retention = cfg["runtime"].get("task_retention_days")
     if type(retention) is not int or not (retention == 0 or 30 <= retention <= 3650):
         raise ValueError("runtime.task_retention_days 必须是 0（一直保留）或 30 到 3650 的整数")
@@ -354,10 +353,7 @@ def _validate_services(cfg: dict) -> None:
 
 def _validate_rule(rule: dict, dirs: dict, label: str) -> None:
     if type(rule.get("approval_mode")) is not str or rule["approval_mode"] not in {"manual", "auto"}:
-        raise ValueError(f"{label}.approval_mode 只能是 manual（人工确认）或 auto（AI 处理）")
-    for key in ("bot_notify", "subscriptions_only"):
-        if type(rule.get(key)) is not bool:
-            raise ValueError(f"{label}.{key} 必须是 true 或 false")
+        raise ValueError(f"{label}.approval_mode 只能是 manual（人工确认）或 auto（自动转存）")
     if type(rule.get("save_to")) is not str or rule["save_to"] not in dirs:
         raise ValueError(f"{label}.save_to 引用了不存在的目录")
     for key in ("parser", "decision", "storage"):
@@ -371,8 +367,6 @@ def _validate_rule(rule: dict, dirs: dict, label: str) -> None:
     threshold = rule.get("confidence_threshold")
     if type(threshold) not in (int, float) or not math.isfinite(threshold) or not 0 <= threshold <= 1:
         raise ValueError(f"{label}.confidence_threshold 必须在 0 到 1 之间")
-    if type(rule.get("preferences", "")) is not str or len(rule.get("preferences", "")) > 10000:
-        raise ValueError(f"{label}.preferences 必须是长度不超过 10000 的字符串")
     from .rules import validate_filters
     validate_filters(rule.get("filters", {}), f"{label}.filters")
     if "parse_rules" in rule:
@@ -381,37 +375,10 @@ def _validate_rule(rule: dict, dirs: dict, label: str) -> None:
 
 
 def _validate_ai(section: dict) -> None:
-    for key, low, high in (("examples", 0, 10), ("history", 0, 100)):
-        if type(section.get(key)) is not int or not low <= section[key] <= high:
-            raise ValueError(f"ai.{key} 必须是 {low} 到 {high} 的整数")
-    for key in ("assist", "advice"):
-        if type(section.get(key)) is not bool:
-            raise ValueError(f"ai.{key} 必须是布尔值")
-    suggest = section.get("suggest_auto")
-    if not isinstance(suggest, dict):
-        raise ValueError("ai.suggest_auto 必须是对象")
-    if type(suggest.get("min_decisions")) is not int or not 5 <= suggest["min_decisions"] <= 500:
-        raise ValueError("ai.suggest_auto.min_decisions 必须是 5 到 500 的整数")
-    for key, low in (("approve_rate", 0.5), ("max_correct_rate", 0.0)):
-        value = suggest.get(key)
-        if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= 1:
-            raise ValueError(f"ai.suggest_auto.{key} 必须在 {low:g} 到 1 之间")
-
-
-def _validate_forward(fc: dict) -> None:
-    if type(fc.get("enabled")) is not bool or type(fc.get("target")) is not str or type(fc.get("template")) is not str:
-        raise ValueError("forward 的 enabled/target/template 类型无效")
-    if fc["enabled"] and (not fc["target"].strip() or not fc["template"].strip()):
-        raise ValueError("开启转发时必须提供 target 与 template")
-    from string import Formatter
-    try:
-        fields = [(field, spec, conversion) for _, field, spec, conversion in Formatter().parse(fc["template"])]
-    except ValueError as exc:
-        raise ValueError("forward.template 格式无效（花括号没有成对）") from exc
-    allowed = {"title", "year", "resolution", "size", "link"}
-    for field, spec, conversion in fields:
-        if field is not None and (field not in allowed or spec or conversion):
-            raise ValueError(f"forward.template 不支持「{{{field}}}」，可用 {'、'.join('{' + f + '}' for f in sorted(allowed))}")
+    if type(section.get("examples")) is not int or not 0 <= section["examples"] <= 10:
+        raise ValueError("ai.examples 必须是 0 到 10 的整数")
+    if type(section.get("assist")) is not bool:
+        raise ValueError("ai.assist 必须是布尔值")
 
 
 def config_revision(cfg: dict) -> str:

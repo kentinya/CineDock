@@ -1,11 +1,9 @@
-"""配置：读取、按块保存（带版本号）、校验、测试网络代理，以及插件声明的动作（如命名预览）。"""
+"""配置：读取、按块保存（带版本号）、校验与测试网络代理。"""
 from __future__ import annotations
 
-import inspect
-import json
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter
 from pydantic import BaseModel
 
 from ..core.config import config_revision
@@ -56,33 +54,5 @@ def router(service, registry) -> APIRouter:
     @api.post("/api/proxy/test")
     async def test_proxy(payload: ProxyTestPayload):
         return await service.test_proxy(url=payload.url, password=payload.password, services=payload.services)
-
-    @api.post("/api/extensions/{name}/actions/{action}")
-    async def extension_action(name: str, action: str, request: Request):
-        """扩展在 ui_actions 里声明的动作（如命名模板预览）：请求与返回都是 JSON 对象。
-
-        扩展不接触 Web 框架，ValueError / TypeError 视为输入有误（422）。
-        扩展未安装或没有声明这个动作时返回 404，删除插件目录不会让接口报错。
-        """
-        method = registry.action(name, action)
-        if method is None:
-            raise HTTPException(status_code=404, detail=f"扩展 {name} 没有动作 {action}")
-        body = await request.body()
-        try:
-            payload = json.loads(body) if body.strip() else {}
-        except ValueError:
-            payload = None
-        if not isinstance(payload, dict):
-            raise HTTPException(status_code=422, detail="请求体必须是 JSON 对象")
-        try:
-            with service.pipeline.scope():
-                result = method(payload)
-                if inspect.isawaitable(result):
-                    result = await result
-        except (ValueError, TypeError) as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        if not isinstance(result, dict):
-            raise HTTPException(status_code=500, detail=f"扩展 {name} 的动作 {action} 必须返回对象")
-        return result
 
     return api

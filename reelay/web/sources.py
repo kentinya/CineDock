@@ -18,11 +18,6 @@ class ParseTestPayload(BaseModel):
     draft: dict[str, Any] | None = None
 
 
-class DraftPayload(BaseModel):
-    bot: str
-    samples: list[str] = Field(default_factory=list)
-
-
 class ParseRulesPayload(BaseModel):
     bot: str = ""
     samples: list[str] = Field(default_factory=list)
@@ -38,10 +33,6 @@ def router(service) -> APIRouter:
         rule = service.draft_source_rule(payload.draft) if payload.draft is not None else None
         return await service.test_parse(payload.text, payload.urls, payload.source, rule=rule)
 
-    @api.post("/api/sources/draft")
-    async def draft_source(payload: DraftPayload):
-        return await service.draft_source(payload.bot, payload.samples)
-
     @api.get("/api/sources/messages")
     async def source_messages(bot: str, limit: int = Query(default=10, ge=1, le=20)):
         return await service.source_messages(bot, limit)
@@ -53,13 +44,5 @@ def router(service) -> APIRouter:
     @api.post("/api/sources/parse-rules/preview")
     async def preview_parse_rules(payload: ParseRulesPayload):
         return service.preview_parse_rules(payload.rules, payload.samples)
-
-    @api.get("/api/sources/quality")
-    async def source_quality(days: int = Query(default=30, ge=1, le=365)):
-        return service.source_quality(days)
-
-    @api.post("/api/sources/quality/advice")
-    async def source_quality_advice(days: int = Query(default=30, ge=1, le=365)):
-        return await service.source_quality_advice(days)
 
     return api

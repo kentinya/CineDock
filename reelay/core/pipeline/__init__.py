@@ -9,7 +9,6 @@
 """
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +17,6 @@ from ..config import config_revision, normalize_config
 from ..registry import Registry
 from ..store import Store
 from .hooks import (
-    DAILY_DELIVERY_TIMEOUT_SEC,
     DELIVERY_TIMEOUT_SEC,
     LATE_ALERT_SEC,
 )
@@ -28,9 +26,9 @@ from .transfer import _TransferMixin
 
 
 class Pipeline(_IngestMixin, _TransferMixin, _ScheduleMixin):
-    """持久化状态在 Store 中，进程内按目标目录串行整理。"""
+    """消息识别、转存与核验共用持久化任务状态。"""
 
-    def __init__(self, registry: Registry, store: Store, config: dict[str, Any]):
+    def __init__(self, registry: Registry, store: Store, config: dict[str, Any], *, require_inventory: bool = False):
         self.reg = registry
         self.store = store
         self.cfg = normalize_config(config)
@@ -41,15 +39,10 @@ class Pipeline(_IngestMixin, _TransferMixin, _ScheduleMixin):
         self.config_error: str | None = None
         self._config_stamp: tuple[int, int, int] | None = None  # 上次读取时配置文件的 (inode, mtime, 大小)
         self.save_dirs: dict[str, str] = self.cfg["save_dirs"]
-        self._organize_locks: dict[str, asyncio.Lock] = {}
-        self.services = runtime.Services(store, self.notify_targets, registry)
-        # 启动补拉期间推迟日报（见 hold_daily）；消息源完成补拉后由主进程置为 True
-        self.sources_ready = True
-        self._daily_hold_until: float | None = None
+        self.services = runtime.Services(store, self.notify_targets, registry, require_inventory=require_inventory)
 
 
 __all__ = [
-    "DAILY_DELIVERY_TIMEOUT_SEC",
     "DELIVERY_TIMEOUT_SEC",
     "LATE_ALERT_SEC",
     "Pipeline",

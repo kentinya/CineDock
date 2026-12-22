@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import {
-  AlertTriangle, ChevronDown, CircleAlert, FolderCog, KeyRound, Link2, Loader2, QrCode, RefreshCw,
-  ScanLine, ShieldCheck, Trash2, X,
+AlertTriangle,ChevronDown,CircleAlert,FolderCog,KeyRound,Link2,Loader2,QrCode,RefreshCw,
+ScanLine,ShieldCheck,Trash2,X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Panel } from '@/components/app/Panel';
@@ -160,7 +160,7 @@ export default function Auth115Card() {
   const clearOauth = async () => {
     if (!(await confirmDialog({
       title: '取消文件管理授权？',
-      description: '取消后，转存后的改名整理会改用扫码登录执行。',
+      description: '取消后，目录操作使用扫码登录凭证。',
       confirmText: '取消授权', cancelText: '保留授权', destructive: true,
     }))) return;
     try {
@@ -186,7 +186,7 @@ export default function Auth115Card() {
     <Panel
       icon={ShieldCheck}
       title="115 网盘连接"
-      description="两种方式配合使用：扫码登录负责接收他人分享的资源，文件管理授权负责转存后的改名与整理。"
+      description="使用 115 App 扫码登录后，可接收分享和提交 ed2k 离线下载。"
       actions={status ? (
         <ToneBadge tone={readyCount === 2 ? 'success' : readyCount ? 'warning' : 'neutral'} className="tabular-nums">
           已连接 {readyCount}/2
@@ -208,18 +208,18 @@ export default function Auth115Card() {
           step="第 1 步 · 接收分享必备"
           title="扫码登录 115"
           side={status?.cookie}
-          description="相当于在网页上登录 115，用来浏览并接收别人分享的资源，是转存必须完成的一步。"
-          detail={status?.cookie.configured ? '登录状态会自动维护，过期时重新扫码即可。' : '未登录时无法接收分享链接。'}
+          description="用于读取分享、提交离线下载和核验文件。"
+          detail={status?.cookie.configured ? '登录状态会自动维护，过期时重新扫码即可。' : '未登录时无法接收分享或提交离线下载。'}
         >
           {scanButton('cookie', Boolean(status?.cookie.configured), '扫码登录', '重新扫码')}
         </MethodCard>
         <MethodCard
           icon={FolderCog}
-          step="第 2 步 · 改名整理"
+          step="目录操作 · 可选"
           title="授权文件管理"
           side={status?.oauth}
-          description="授权后才能在网盘里建文件夹、改名、移动文件；到期前会自动续期，无需反复操作。"
-          detail={status?.oauth.configured ? '已授权，转存后的整理会自动完成。' : '暂未授权时，改名整理会临时改用扫码登录执行。'}
+          description="授权后可通过 115 开放平台浏览和创建任务目录。"
+          detail={status?.oauth.configured ? '已授权，可随时取消。' : '未授权时使用扫码登录凭证。'}
         >
           {scanButton('oauth', Boolean(status?.oauth.configured), '扫码授权', '重新授权', Boolean(status?.cookie.configured && !status?.oauth.configured))}
           {status?.oauth.configured ? (
@@ -239,14 +239,14 @@ export default function Auth115Card() {
           />
           <div className="min-w-0 flex-1 text-center sm:text-left">
             <p className="text-xs font-medium text-primary-ink">请用手机 115 App 扫码</p>
-            <h4 className="mt-1 text-base font-semibold">{qrMode === 'cookie' ? '登录并接收分享' : '授权文件整理'}</h4>
+            <h4 className="mt-1 text-base font-semibold">{qrMode === 'cookie' ? '登录 115' : '授权目录操作'}</h4>
             <p className="mt-2 flex items-center justify-center gap-2 text-sm text-foreground/85 sm:justify-start">
               <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />{qrMsg}
             </p>
             <p className="mt-3 text-xs leading-5 text-muted-foreground">
               直接用 App 扫码即可，不要保存或转发二维码图片。{qrMode === 'cookie'
                 ? '扫码登录使用独立会话，不会影响手机和网页上已登录的 115。'
-                : '授权后 Reelay 通过 115 开放平台整理文件，可随时在这里取消授权。'}
+                : '授权后通过 115 开放平台管理任务目录，可随时在这里取消授权。'}
             </p>
             <Button size="sm" variant="ghost" className="mt-3" onClick={stopQr}><X />取消</Button>
           </div>
