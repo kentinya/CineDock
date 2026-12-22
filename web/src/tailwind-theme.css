@@ -1,0 +1,418 @@
+/*
+ * 胶片检片台（Screening Desk）设计令牌：
+ * - 深色（默认）：黑曜胶片暗房（#0e0f11）+ 暖象牙文字（#f3efe6）+ 放映机灯丝琥珀主色（#e5a93c）+ 品牌胶片青（#49c9b6）。
+ * - 浅色（冲印室）：暖白纸面（#f5f2eb）+ 深炭墨字（#191714）+ 锻金琥珀主色（#d99520）+ 品牌深松石青（#167a6e）。
+ * 暗色由 <html class="dark"> 切换（next-themes，默认深色）。组件只引用语义变量，不写死色值。
+ *
+ * 圆角收紧为 35mm 胶片帧切角比例：标签 2px（rounded-sm）、控件 4px（rounded-md）、卡片 6px（rounded-lg）、面板与弹层 8px（rounded-xl）。
+ */
+:root {
+  --page: #f5f2eb;
+  --canvas: #ebe6dc;
+  --surface: #fcfbf8;
+  --hover: #f0ece3;
+  --hover-2: #e4dfd4;
+  --ink: #191714;
+  --ink-2: #4f4a42;
+  --ink-3: #645e54;
+  --line: rgba(25, 23, 20, 0.11);
+  --line-strong: rgba(25, 23, 20, 0.20);
+  --field: #f0ece3;
+  --amber: #d99520;
+
+  --background: var(--page);
+  --foreground: var(--ink);
+  --card: var(--surface);
+  --card-foreground: var(--ink);
+  --popover: var(--surface);
+  --popover-foreground: var(--ink);
+  --primary: var(--amber);
+  --primary-foreground: #171207;
+  --primary-ink: #8a5605;
+  --secondary: var(--canvas);
+  --secondary-foreground: var(--ink);
+  --muted: var(--canvas);
+  --muted-foreground: var(--ink-2);
+  --faint: var(--ink-3);
+  --accent: var(--hover);
+  --accent-foreground: var(--ink);
+  --info: #256c9e;
+  --info-ink: #1b547d;
+  --destructive: #c43d35;
+  --destructive-foreground: #ffffff;
+  --destructive-ink: #a32922;
+  --success: #167a6e;
+  --success-ink: #105e55;
+  --warning: #c87a12;
+  --warning-foreground: #171207;
+  --warning-ink: #8a5205;
+  --border: var(--line);
+  --input: var(--line-strong);
+  --ring: var(--amber);
+  --sidebar: #efeae0;
+  --sidebar-foreground: var(--ink-2);
+  --sidebar-accent: #e5dfd2;
+  --sidebar-border: var(--line);
+
+  --font-sans:
+    'Inter', 'Cantarell', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', 'WenQuanYi Zen Hei', 'Noto Sans SC', 'Helvetica Neue', Arial, sans-serif,
+    'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji';
+  --font-serif:
+    'P052', 'C059', 'Songti SC', 'Noto Serif SC', Georgia, Cambria, 'Times New Roman', Times, serif;
+  --font-mono:
+    'JetBrains Mono', 'Hack', 'SF Mono', 'Source Code Pro', ui-monospace, Menlo, Consolas, monospace;
+  --radius: 0.375rem;
+
+  --shadow-2xs: 0 1px 2px rgba(25, 23, 20, 0.05);
+  --shadow-xs: 0 1px 2px rgba(25, 23, 20, 0.06);
+  --shadow-sm: 0 2px 8px rgba(25, 23, 20, 0.05), 0 1px 2px rgba(25, 23, 20, 0.04);
+  --shadow: var(--shadow-sm);
+  --shadow-md: 0 8px 20px rgba(25, 23, 20, 0.08), 0 2px 6px rgba(25, 23, 20, 0.04);
+  --shadow-lg: 0 16px 36px rgba(25, 23, 20, 0.12), 0 4px 10px rgba(25, 23, 20, 0.05);
+  --shadow-xl: var(--shadow-lg);
+  --shadow-2xl: 0 24px 48px rgba(25, 23, 20, 0.16);
+  --shadow-hairline: 0 0 0 1px var(--line);
+  --shadow-btn: 0 0 0 1px var(--line-strong), var(--shadow-xs);
+  --shadow-card-base: 0 0 0 1px var(--line), var(--shadow-sm);
+  --shadow-raised-base: 0 0 0 1px var(--line-strong), var(--shadow-md);
+  --shadow-card: var(--shadow-card-base);
+  --shadow-raised: var(--shadow-raised-base);
+  --shadow-overlay: 0 0 0 1px var(--line-strong), var(--shadow-lg);
+  --shadow-inset-field: inset 0 1px 2px rgba(25, 23, 20, 0.07);
+  --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out-strong: cubic-bezier(0.77, 0, 0.175, 1);
+  --tracking-normal: 0em;
+  --spacing: 0.25rem;
+}
+
+.dark {
+  color-scheme: dark;
+  --page: #0e0f11;
+  --canvas: #15171b;
+  --surface: #1a1d22;
+  --hover: #22262d;
+  --hover-2: #2b303a;
+  --ink: #f3efe6;
+  --ink-2: #c4bfb5;
+  --ink-3: #9e998f;
+  --line: rgba(243, 239, 230, 0.11);
+  --line-strong: rgba(243, 239, 230, 0.19);
+  --field: #15171b;
+  --amber: #e5a93c;
+
+  --primary: var(--amber);
+  --primary-foreground: #171207;
+  --primary-ink: #efc063;
+  --info: #5ba8dc;
+  --info-ink: #84c5f0;
+  --destructive: #e05a52;
+  --destructive-foreground: #ffffff;
+  --destructive-ink: #f58a83;
+  --success: #49c9b6;
+  --success-ink: #72dfd0;
+  --warning: #e5a93c;
+  --warning-foreground: #171207;
+  --warning-ink: #f2c36b;
+  --sidebar: #111317;
+  --sidebar-foreground: var(--ink-2);
+  --sidebar-accent: var(--hover);
+  --sidebar-border: var(--line);
+
+  --shadow-2xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.32), 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.58);
+  --shadow-2xl: 0 24px 56px rgba(0, 0, 0, 0.7);
+  --shadow-btn: 0 0 0 1px rgba(243, 239, 230, 0.13), 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-card-base: 0 0 0 1px rgba(243, 239, 230, 0.10), 0 2px 8px rgba(0, 0, 0, 0.32);
+  --shadow-raised-base: 0 0 0 1px rgba(243, 239, 230, 0.16), 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-overlay: 0 0 0 1px rgba(243, 239, 230, 0.18), 0 16px 40px rgba(0, 0, 0, 0.6);
+  --shadow-inset-field: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+/*
+ * 暗房微透层次：顶栏、移动端浮动 Dock 与弹层可透出极克制的背景剧照氛围；
+ * 关闭开关（html[data-glass="off"]）、减少透明度或不支持 backdrop-filter 时全部回退为实色。
+ */
+:root {
+  --glass-page: color-mix(in srgb, var(--sidebar) 90%, transparent);
+  --glass-card: color-mix(in srgb, var(--card) 92%, transparent);
+  --glass-strong: color-mix(in srgb, var(--background) 94%, transparent);
+  --glass-overlay: color-mix(in srgb, var(--card) 96%, transparent);
+  --glass-panel: color-mix(in srgb, var(--card) 92%, transparent);
+  --glass-blur: blur(20px) saturate(135%);
+  --backdrop-veil: color-mix(in srgb, var(--background) 86%, transparent);
+}
+.dark {
+  --glass-page: color-mix(in srgb, var(--sidebar) 88%, transparent);
+  --glass-card: color-mix(in srgb, var(--card) 92%, transparent);
+  --glass-strong: color-mix(in srgb, var(--background) 92%, transparent);
+  --glass-overlay: color-mix(in srgb, var(--card) 95%, transparent);
+  --glass-panel: color-mix(in srgb, var(--card) 90%, transparent);
+  --backdrop-veil: color-mix(in srgb, var(--background) 84%, transparent);
+}
+html[data-glass="off"] {
+  --glass-page: var(--sidebar);
+  --glass-card: var(--card);
+  --glass-strong: var(--background);
+  --glass-overlay: var(--card);
+  --glass-panel: var(--card);
+  --glass-blur: none;
+}
+html[data-glass="on"] {
+  --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+html[data-glass="on"].dark {
+  --glass-edge: inset 0 1px 0 rgba(243, 239, 230, 0.06);
+}
+html[data-glass="on"] .glass-panel {
+  --shadow-card: var(--glass-edge), var(--shadow-card-base);
+  --shadow-raised: var(--glass-edge), var(--shadow-raised-base);
+}
+html[data-glass="off"] .app-backdrop {
+  display: none;
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root, .dark {
+    --glass-page: var(--sidebar);
+    --glass-card: var(--card);
+    --glass-strong: var(--background);
+    --glass-overlay: var(--card);
+    --glass-panel: var(--card);
+    --glass-blur: none;
+  }
+  .app-backdrop {
+    display: none;
+  }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root, .dark {
+    --glass-page: var(--sidebar);
+    --glass-card: var(--card);
+    --glass-strong: var(--background);
+    --glass-overlay: var(--card);
+    --glass-panel: var(--card);
+  }
+  .app-backdrop {
+    display: none;
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-ink: var(--primary-ink);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-faint: var(--faint);
+  --color-field: var(--field);
+  --color-hover-2: var(--hover-2);
+  --color-line-strong: var(--line-strong);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-info: var(--info);
+  --color-info-ink: var(--info-ink);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-ink: var(--destructive-ink);
+  --color-success: var(--success);
+  --color-success-ink: var(--success-ink);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-warning-ink: var(--warning-ink);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-border: var(--sidebar-border);
+
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --font-serif: var(--font-serif);
+
+  --radius-sm: calc(var(--radius) - 3px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 2px);
+
+  --shadow-2xs: var(--shadow-2xs);
+  --shadow-xs: var(--shadow-xs);
+  --shadow-sm: var(--shadow-sm);
+  --shadow: var(--shadow);
+  --shadow-md: var(--shadow-md);
+  --shadow-lg: var(--shadow-lg);
+  --shadow-xl: var(--shadow-xl);
+  --shadow-2xl: var(--shadow-2xl);
+  --shadow-hairline: var(--shadow-hairline);
+  --shadow-btn: var(--shadow-btn);
+  --shadow-card: var(--shadow-card);
+  --shadow-raised: var(--shadow-raised);
+  --shadow-overlay: var(--shadow-overlay);
+  --shadow-inset-field: var(--shadow-inset-field);
+  --ease-out-strong: var(--ease-out-strong);
+  --ease-in-out-strong: var(--ease-in-out-strong);
+  --animate-shimmer: shimmer 1.6s var(--ease-in-out-strong) infinite;
+  /* backwards：结束后不再作用，否则页面会一直是 fixed 子元素的定位容器（批量操作条等会跟着页面滚走） */
+  --animate-rise: rise 0.28s var(--ease-out-strong) backwards;
+  --animate-frame-next: frame-next 0.22s var(--ease-out-strong) backwards;
+  --animate-frame-prev: frame-prev 0.22s var(--ease-out-strong) backwards;
+  --animate-frame-approve: frame-approve 0.26s var(--ease-out-strong) backwards;
+  --animate-reel-dock: reel-dock 0.9s var(--ease-out-strong) backwards;
+  --animate-popover-in: popover-in 0.19s var(--ease-out-strong) backwards;
+
+  @keyframes shimmer {
+    from { background-position: 150% 0; }
+    to { background-position: -50% 0; }
+  }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: none; }
+  }
+  /* 35mm 检片台过片：按切换方向短程利落到位，不拖泥带水 */
+  @keyframes frame-next {
+    from { opacity: 0.35; transform: translateY(10px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes frame-prev {
+    from { opacity: 0.35; transform: translateY(-10px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes frame-approve {
+    from { opacity: 0.25; transform: translateX(14px); }
+    to { opacity: 1; transform: none; }
+  }
+  /* 批准转存后任务入轨：从上方滑入接力轨并轻闪一道青蓝脉冲后回落 */
+  @keyframes reel-dock {
+    0% { opacity: 0; transform: translateY(-8px); background-color: color-mix(in srgb, var(--info) 22%, transparent); }
+    35% { opacity: 1; transform: none; background-color: color-mix(in srgb, var(--info) 16%, transparent); }
+    100% { opacity: 1; transform: none; background-color: transparent; }
+  }
+  @keyframes popover-in {
+    from { opacity: 0; transform: translateY(-5px) scale(0.97); }
+    to { opacity: 1; transform: none; }
+  }
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+    outline-color: var(--ring);
+    @supports (color: color-mix(in lab, red, red)) {
+      outline-color: color-mix(in oklab, var(--ring) 55%, transparent);
+    }
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    overscroll-behavior-y: none;
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11", "tnum";
+    letter-spacing: -0.003em;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--primary) 28%, transparent);
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--muted-foreground) 38%, transparent) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: color-mix(in oklab, var(--muted-foreground) 35%, transparent);
+    border-radius: 6px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in oklab, var(--muted-foreground) 58%, transparent);
+    background-clip: content-box;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+@layer utilities {
+  input[type="search"]::-webkit-search-cancel-button {
+    @apply hidden;
+  }
+
+  [contenteditable][data-placeholder]:empty::before {
+    content: attr(data-placeholder);
+    color: var(--muted-foreground);
+    pointer-events: none;
+  }
+
+  .glass-page {
+    background-color: var(--glass-page);
+  }
+  .glass-card {
+    background-color: var(--glass-card);
+  }
+  .glass-strong {
+    background-color: var(--glass-strong);
+  }
+  .glass-panel {
+    background-color: var(--glass-panel);
+  }
+  .glass-overlay {
+    background-color: var(--glass-overlay);
+  }
+  .glass-blur {
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+  }
+
+  /* 暗房检片台柔和氛围光晕：由品牌胶片青与放映灯丝琥珀组成 */
+  .screening-glow {
+    background-image:
+      radial-gradient(640px 360px at 78% 10%, color-mix(in srgb, var(--success) 13%, transparent), transparent 65%),
+      radial-gradient(460px 320px at 18% 8%, color-mix(in srgb, var(--primary) 8%, transparent), transparent 60%);
+  }
+
+  .press {
+    transition-property: color, background-color, box-shadow, transform, opacity, border-color;
+    transition-duration: 150ms;
+    transition-timing-function: var(--ease-out-strong);
+  }
+  .press:active:not(:disabled) {
+    transform: scale(0.975);
+  }
+
+  .shimmer {
+    background: linear-gradient(90deg, var(--muted) 0%, var(--hover-2) 50%, var(--muted) 100%);
+    background-size: 200% 100%;
+    animation: var(--animate-shimmer);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
