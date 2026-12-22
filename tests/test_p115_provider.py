@@ -19,12 +19,12 @@ from urllib.error import HTTPError
 from p115client import check_response
 from urllib3_future.exceptions import MaxRetryError, NewConnectionError
 
-from media_inbox.core.contracts import StorageBusy
-from media_inbox.providers.storage import drive
-from media_inbox.providers.storage.auth115 import AuthState, CredentialStore
-from media_inbox.providers.storage.auth115.errors import AuthExpired
-from media_inbox.providers.storage.drive import ListingIncomplete, list_share, make_dir, share_check
-from media_inbox.providers.storage.p115 import P115Storage
+from cinedock.core.contracts import StorageBusy
+from cinedock.providers.storage import drive
+from cinedock.providers.storage.auth115 import AuthState, CredentialStore
+from cinedock.providers.storage.auth115.errors import AuthExpired
+from cinedock.providers.storage.drive import ListingIncomplete, list_share, make_dir, share_check
+from cinedock.providers.storage.p115 import P115Storage
 
 EXPIRED = {"state": False, "errno": 99, "error": "请重新登录"}
 
@@ -353,7 +353,7 @@ class TestMakeDir(unittest.TestCase):
             "data": self.children[payload["offset"]:]})
 
     def make(self, outcome):
-        from media_inbox.providers.storage.auth115.writes import MkdirUnresolved
+        from cinedock.providers.storage.auth115.writes import MkdirUnresolved
         calls = []
 
         def mkdir(parent, name):
@@ -502,7 +502,7 @@ class TestProviderPlumbing(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         store = CredentialStore(Path(tmp.name) / "creds.json")
-        with patch("media_inbox.providers.storage.auth115.get_store", return_value=store), \
+        with patch("cinedock.providers.storage.auth115.get_store", return_value=store), \
                 patch.dict(os.environ, {}, clear=True):
             self.assertIs(P115Storage().credentials, store)
 
@@ -513,9 +513,9 @@ class TestWebProbeHeartbeats(unittest.TestCase):
     def setUp(self):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
-        from media_inbox.core.runtime import Services
-        from media_inbox.core.store import Store
-        from media_inbox.providers.storage import p115_routes
+        from cinedock.core.runtime import Services
+        from cinedock.core.store import Store
+        from cinedock.providers.storage import p115_routes
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.store = Store(Path(tmp.name) / "tasks.db")
@@ -529,7 +529,7 @@ class TestWebProbeHeartbeats(unittest.TestCase):
 
     def health_later(self, seconds):
         now = time.time()
-        with patch("media_inbox.core.store.health.time.time", return_value=now + seconds):
+        with patch("cinedock.core.store.health.time.time", return_value=now + seconds):
             return self.store.health_status()
 
     def test_web_probe_results_do_not_go_stale_after_30_seconds(self):
@@ -572,7 +572,7 @@ class TestQrRoutesShareTheCooldown(unittest.TestCase):
     def setUp(self):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
-        from media_inbox.providers.storage import p115_routes
+        from cinedock.providers.storage import p115_routes
         self.cookie = CookieSide()
         self.credentials = Credentials(None, None)
         self.cookie.store = self.credentials

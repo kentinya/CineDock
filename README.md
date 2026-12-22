@@ -1,10 +1,10 @@
-# Media Inbox 115
+# CineDock（影坞）
 
 监听 Telegram 和 RSS/Atom，按 Jellyfin 库存与本程序已核验的记录去重。支持 **115 分享转存** 和 **ed2k 离线下载**。文件由 115 接收，核验后即结束，保留文件名和任务目录。程序只读 Jellyfin，不触发扫库。
 
 例如，Jellyfin 有第 1～6 集，本程序已存第 7 集。Telegram 发来第 8 集，RSS 同时推送第 1～8 集合集，程序只转存第 8 集一次。
 
-**文件位置**　文件保存在 `指定目录/.media-inbox-<任务ID>/原文件名`。每次任务使用独立目录，便于请求超时后只读核验。部分客户端可能隐藏点号开头的目录。
+**文件位置**　文件保存在 `指定目录/.cinedock-<任务ID>/原文件名`。每次任务使用独立目录，便于请求超时后只读核验。部分客户端可能隐藏点号开头的目录。
 
 ## 来源与许可
 
@@ -14,11 +14,11 @@
 
 ## 从改名前的版本升级
 
-首次安装可跳过本节。新版使用 `media_inbox.db`。如果直接连接空卷或未迁移数据库，程序会新建空库，无法根据旧记录去重。
+首次安装可跳过本节。新版使用 `cinedock.db`。如果直接连接空卷或未迁移数据库，程序会新建空库，无法根据旧记录去重。
 
 1. 停止 Web 和 Worker，备份完整的 `data/` 或 Docker 数据卷。使用 Compose 时先记下挂载到 `/app/data` 的旧卷实际名称，保留该卷。
-2. 对照 [.env.example](.env.example) 更新 Web 和代理变量的前缀为 `MEDIA_INBOX_`。复用旧卷时在 `.env` 设置 `MEDIA_INBOX_DATA_VOLUME` 为旧卷实际名称，同时设置 `MEDIA_INBOX_EXTERNAL_VOLUME=true`。本地运行可继续使用原数据目录。
-3. 在停机状态下将数据目录中原来的任务数据库改名为 `media_inbox.db`。如有同名的 `-wal`、`-shm` 或 `-journal` 文件，保留后缀一起改名。如果新库已存在，请先核对两份数据，避免覆盖。
+2. 对照 [.env.example](.env.example) 更新 Web、代理和数据卷变量的前缀为 `CINEDOCK_`。复用旧卷时在 `.env` 设置 `CINEDOCK_DATA_VOLUME` 为旧卷实际名称，同时设置 `CINEDOCK_EXTERNAL_VOLUME=true`。本地运行可继续使用原数据目录。
+3. 在停机状态下将数据目录中原来的任务数据库（上一版为 `media_inbox.db`）改名为 `cinedock.db`。如有同名的 `-wal`、`-shm` 或 `-journal` 文件，保留后缀一起改名。如果新库已存在，请先核对两份数据，避免覆盖。
 4. 重新构建并先启动管理台，用原密码重新登录，核对历史任务和 115 目录后再启动 Worker。网盘上的旧任务目录保留原名。
 
 ## 首次运行
@@ -36,7 +36,7 @@
 5. 使用 Telegram 时，先登录个人账号。只用 RSS 时跳过登录命令，直接启动后台。两个容器共用本地构建的镜像和数据卷。
 
    ```sh
-   docker compose run --rm --no-deps -it worker python -m media_inbox.login
+   docker compose run --rm --no-deps -it worker python -m cinedock.login
    docker compose up -d --no-build worker
    ```
 
@@ -54,7 +54,7 @@
 
 ```sh
 python -m pip install -c constraints.txt -e '.[all,dev]'
-media-inbox-115 --dry-run
+cinedock --dry-run
 python -m unittest discover -s tests
 cd web
 npm ci

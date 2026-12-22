@@ -4,21 +4,21 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <script>
-      // 首屏防主题闪烁：在 React/next-themes 挂载前，按 storageKey=media-inbox-theme 的已存偏好
+      // 首屏防主题闪烁：在 React/next-themes 挂载前，按 storageKey=cinedock-theme 的已存偏好
       // 同步给 <html> 加 dark class（与 src/index.tsx 的 ThemeProvider 配置一致，默认深色）。
       (function () {
         try {
-          var t = localStorage.getItem('media-inbox-theme');
+          var t = localStorage.getItem('cinedock-theme');
           var dark = !t || t === 'dark' ||
             (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
           var root = document.documentElement;
           root.classList.toggle('dark', dark);
           root.style.colorScheme = dark ? 'dark' : 'light';
-          root.dataset.glass = localStorage.getItem('media-inbox.glass') === 'off' ? 'off' : 'on';
+          root.dataset.glass = localStorage.getItem('cinedock.glass') === 'off' ? 'off' : 'on';
         } catch (e) { /* 禁用存储时交给 next-themes 与默认样式 */ }
       })();
     </script>
-    <title>Media Inbox 115</title>
+    <title>CineDock</title>
     <meta name="description" content="Telegram 与 RSS 资源识别、Jellyfin 查重和 115 自动转存" />
     <!-- 浏览器地址栏 / 状态栏颜色；选了与系统不同的主题时由 ThemeColor 同步 -->
     <meta name="theme-color" content="#f5f2eb" media="(prefers-color-scheme: light)" />
@@ -27,7 +27,7 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-title" content="Media Inbox 115" />
+    <meta name="apple-mobile-web-app-title" content="CineDock" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />

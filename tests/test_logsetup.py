@@ -9,13 +9,13 @@ from logging.handlers import RotatingFileHandler, WatchedFileHandler
 from pathlib import Path
 from unittest.mock import patch
 
-from media_inbox.core import logsetup
+from cinedock.core import logsetup
 
 
 class TestLogSetup(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.log = Path(self.temp.name) / "media_inbox.log"
+        self.log = Path(self.temp.name) / "cinedock.log"
         root = logging.getLogger()
         self.saved = (root.handlers[:], root.level)
         root.handlers = []  # basicConfig 在根日志器已有处理器时什么也不做
@@ -46,9 +46,9 @@ class TestLogSetup(unittest.TestCase):
 
     def test_web_logs_reach_the_file_and_survive_rotation_by_the_main_process(self):
         logsetup.setup(to_file=True, rotate=False)
-        logging.getLogger("media_inbox.web").warning("第一条")
+        logging.getLogger("cinedock.web").warning("第一条")
         os.rename(self.log, f"{self.log}.1")  # 主进程轮转：旧文件改名，新文件由主进程创建
-        logging.getLogger("media_inbox.web").error("轮转之后")
+        logging.getLogger("cinedock.web").error("轮转之后")
         self.assertIn("第一条", Path(f"{self.log}.1").read_text(encoding="utf-8"))
         self.assertIn("轮转之后", self.log.read_text(encoding="utf-8"))  # 重新打开了新文件，不是继续写旧文件
 
@@ -65,7 +65,7 @@ class TestLogSetup(unittest.TestCase):
         """调用 setup 前根日志器已有 handler 时，force=True 仍须接管并写入日志文件。"""
         logging.getLogger().addHandler(logging.NullHandler())
         logsetup.setup(to_file=True, rotate=False)
-        logging.getLogger("media_inbox.web").error("替换后落盘")
+        logging.getLogger("cinedock.web").error("替换后落盘")
         self.assertIn("替换后落盘", self.log.read_text(encoding="utf-8"))
 
     def test_config_error_does_not_open_log_file_before_basic_config(self):
@@ -75,13 +75,13 @@ class TestLogSetup(unittest.TestCase):
         self.assertFalse(self.log.exists())
 
     def test_uvicorn_error_propagates_to_log_file_without_access_noise(self):
-        """Web 进程使用 _uvicorn_log_config 时，uvicorn.error 写入 media_inbox.log，uvicorn.access 不刷屏。"""
+        """Web 进程使用 _uvicorn_log_config 时，uvicorn.error 写入 cinedock.log，uvicorn.access 不刷屏。"""
         import logging.config
         try:
             import uvicorn.config
         except ImportError:
             self.skipTest("未安装 uvicorn")
-        from media_inbox.web.app import _uvicorn_log_config
+        from cinedock.web.app import _uvicorn_log_config
 
         saved_loggers = {}
         for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):

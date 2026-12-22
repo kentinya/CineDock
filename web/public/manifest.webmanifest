@@ -1,6 +1,6 @@
 {
-  "name": "Media Inbox 115",
-  "short_name": "Media Inbox",
+  "name": "CineDock",
+  "short_name": "CineDock",
   "description": "Telegram 与 RSS 资源识别、Jellyfin 查重和 115 自动转存",
   "lang": "zh-CN",
   "start_url": "./",

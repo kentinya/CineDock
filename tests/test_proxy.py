@@ -15,8 +15,8 @@ import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
-from media_inbox.core import ai, proxy, runtime, secret_store, tmdb
-from media_inbox.core.config import normalize_config
+from cinedock.core import ai, proxy, runtime, secret_store, tmdb
+from cinedock.core.config import normalize_config
 
 from tests.fakes import WebCase
 
@@ -172,7 +172,7 @@ class TestTelegramClientsUseTheProxy(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.01)
 
     async def test_listener_reads_the_proxy_on_each_attempt(self):
-        from media_inbox.providers.source import TelegramUserbotSource
+        from cinedock.providers.source import TelegramUserbotSource
         from tests.test_source import TestTelegramListen
 
         cfg = normalize_config({})
@@ -190,7 +190,7 @@ class TestTelegramClientsUseTheProxy(unittest.IsolatedAsyncioTestCase):
             return TestTelegramListen.FakeClient(on_connect=offline)
 
         source = TelegramUserbotSource()
-        with TestTelegramListen.fake_telethon(factory), patch("media_inbox.providers.source.RETRY_SECONDS", 0.02), \
+        with TestTelegramListen.fake_telethon(factory), patch("cinedock.providers.source.RETRY_SECONDS", 0.02), \
                 secret_store.override(telegram_api_id="1", telegram_api_hash="dummy", proxy_password=None):
             listener = asyncio.create_task(source.listen(lambda raw: None))
             while "error" not in source.health():

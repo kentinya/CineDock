@@ -8,11 +8,11 @@
 
 | 代码 | 行为 |
 |---|---|
-| [RSS 入口](../media_inbox/providers/rss.py) | 轮询 RSS 和 Atom，将标题、正文与链接交给原有消息入口。首轮记录基线，按条目标识和内容识别更新。只识别条目中给出的 115 分享和 ed2k 链接，不抓取一般详情页 |
-| [Jellyfin 插件](../media_inbox/plugins/jellyfin.py) | 只读分页查询电影、剧及集，关联剧的 TMDB ID、季号和集号。排除虚拟集与占位项。完整成功后才替换快照，失败后 60 秒重试。超过 30 分钟的旧快照不再用于自动转存 |
-| [识别与决策](../media_inbox/core/pipeline/ingest.py) | 自动放行需要 115 分享或完整 ed2k 链接、TMDB 可信匹配和来源规则通过。Jellyfin 作为外部库存参与判断，已有电影跳过，剧集按实际清单剔除已有集数 |
-| [转存](../media_inbox/core/pipeline/transfer.py) 与 [去重记录](../media_inbox/core/store/dedup.py) | 新增电影 TMDB 占位和成功记录。同一目标目录内，Telegram 与 RSS 共享去重键。保留分享清单、执行前复查、超时读回与恢复。只在核验通过后提交完成状态并释放占位 |
-| [默认配置](../media_inbox/core/config.py) | 新安装开启 Jellyfin、规则识别和自动接收。可按来源改用 AI 识别。旧版仅限追剧订阅或 AI 偏好决策的配置会退回人工确认，避免扩大自动转存范围 |
+| [RSS 入口](../cinedock/providers/rss.py) | 轮询 RSS 和 Atom，将标题、正文与链接交给原有消息入口。首轮记录基线，按条目标识和内容识别更新。只识别条目中给出的 115 分享和 ed2k 链接，不抓取一般详情页 |
+| [Jellyfin 插件](../cinedock/plugins/jellyfin.py) | 只读分页查询电影、剧及集，关联剧的 TMDB ID、季号和集号。排除虚拟集与占位项。完整成功后才替换快照，失败后 60 秒重试。超过 30 分钟的旧快照不再用于自动转存 |
+| [识别与决策](../cinedock/core/pipeline/ingest.py) | 自动放行需要 115 分享或完整 ed2k 链接、TMDB 可信匹配和来源规则通过。Jellyfin 作为外部库存参与判断，已有电影跳过，剧集按实际清单剔除已有集数 |
+| [转存](../cinedock/core/pipeline/transfer.py) 与 [去重记录](../cinedock/core/store/dedup.py) | 新增电影 TMDB 占位和成功记录。同一目标目录内，Telegram 与 RSS 共享去重键。保留分享清单、执行前复查、超时读回与恢复。只在核验通过后提交完成状态并释放占位 |
+| [默认配置](../cinedock/core/config.py) | 新安装开启 Jellyfin、规则识别和自动接收。可按来源改用 AI 识别。旧版仅限追剧订阅或 AI 偏好决策的配置会退回人工确认，避免扩大自动转存范围 |
 
 ## 边界
 
@@ -24,6 +24,6 @@
 
 ## 验收
 
-[专项测试](../tests/test_inbox115.py) 覆盖同片不同来源并发、Jellyfin 分页和同步失败、合集补集、RSS 首次基线与重复投递、ed2k 按缺集下载、模拟自动转存与核验后恢复。[115 客户端测试](../tests/test_storage.py) 还覆盖 RSS 按钮内的 ed2k 链接、重复下载退避、已完成离线任务处理、只读复查与跨来源去重。测试使用临时数据库和内存网盘。
+[专项测试](../tests/test_cinedock.py) 覆盖同片不同来源并发、Jellyfin 分页和同步失败、合集补集、RSS 首次基线与重复投递、ed2k 按缺集下载、模拟自动转存与核验后恢复。[115 客户端测试](../tests/test_storage.py) 还覆盖 RSS 按钮内的 ed2k 链接、重复下载退避、已完成离线任务处理、只读复查与跨来源去重。测试使用临时数据库和内存网盘。
 
 真实联调时，用可控的 115 测试目录，验证选集后的实际文件名和数量，并检查转存后没有移动、重命名、删除或刷新 Jellyfin 的请求。重复投递同一资源和重启服务后确认没有重复提交。

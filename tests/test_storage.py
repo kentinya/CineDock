@@ -18,19 +18,19 @@ from urllib.error import HTTPError
 from p115client import check_response as sdk_check_response
 from urllib3_future.exceptions import MaxRetryError, ReadTimeoutError
 
-from media_inbox.core import works
-from media_inbox.providers.storage.auth115 import CredentialStore
-from media_inbox.core.contracts import ParsedResource, PipelineContext, RawMessage, StorageBrowseError, StorageBusy, TaskState
-from media_inbox.core.pipeline import Pipeline
-from media_inbox.core.registry import Registry, discover
-from media_inbox.core.service import ConflictError, ManagementService
-from media_inbox.core.store import Store
-from media_inbox.core.worker import Worker
-from media_inbox.providers import dryrun
-from media_inbox.providers.storage import cloud, drive, p115
-from media_inbox.providers.storage.drive import DirectoryMissing, ListingIncomplete, browse_dirs, list_dir
-from media_inbox.providers.storage.p115 import P115Storage
-from media_inbox.providers.storage.selection import _select_video_items
+from cinedock.core import works
+from cinedock.providers.storage.auth115 import CredentialStore
+from cinedock.core.contracts import ParsedResource, PipelineContext, RawMessage, StorageBrowseError, StorageBusy, TaskState
+from cinedock.core.pipeline import Pipeline
+from cinedock.core.registry import Registry, discover
+from cinedock.core.service import ConflictError, ManagementService
+from cinedock.core.store import Store
+from cinedock.core.worker import Worker
+from cinedock.providers import dryrun
+from cinedock.providers.storage import cloud, drive, p115
+from cinedock.providers.storage.drive import DirectoryMissing, ListingIncomplete, browse_dirs, list_dir
+from cinedock.providers.storage.p115 import P115Storage
+from cinedock.providers.storage.selection import _select_video_items
 from tests.fakes import deliver_all
 
 
@@ -114,7 +114,7 @@ class Cloud:
         module.P115Client = lambda cookies: cloud
 
         class FS:
-            # 只用来取属性：Media Inbox 115 自己逐页列目录（drive.list_dir），建目录、改名、移动走凭证中心
+            # 只用来取属性：CineDock 自己逐页列目录（drive.list_dir），建目录、改名、移动走凭证中心
             def __init__(self, client):
                 assert getattr(client, 'target', client) is cloud
                 cloud.filesystems += 1
@@ -245,7 +245,7 @@ class Cloud:
             self.calls.append(('delete', list(ids)))
             fail, self.fail_delete = self.fail_delete, None
             if fail == 'busy':  # 115 同一时间只处理一个删除：这次被推迟，没有执行
-                return {'state': False, 'errno': 990009, 'code': 990009, 'error': '删除[.media-inbox-other]操作尚未执行完成，请稍后再试！'}
+                return {'state': False, 'errno': 990009, 'code': 990009, 'error': '删除[.cinedock-other]操作尚未执行完成，请稍后再试！'}
             if fail == 'before':
                 raise TimeoutError('删除请求超时')
             if fail != 'ignore':
@@ -1258,8 +1258,8 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.cloud.calls.count(('delete', [stage])), 2)
 
     async def test_partial_transfer_that_stops_changing_is_notified_early(self):
-        from media_inbox.core.worker import RECHECK_STABLE_TIMES, RECHECK_WINDOW_SEC
-        from media_inbox.providers.notify import ConsoleNotify
+        from cinedock.core.worker import RECHECK_STABLE_TIMES, RECHECK_WINDOW_SEC
+        from cinedock.providers.notify import ConsoleNotify
         notify = ConsoleNotify()
         self.reg.add_provider('notify', notify)
         self.cfg = {**self.cfg, 'providers': {'notify': ['console']}}
@@ -1289,8 +1289,8 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
 
     async def test_transfer_that_never_lands_is_notified_early_with_the_115_response(self):
         """115 接受了转存请求，暂存目录却一直是空的：以前要等 24 小时才提醒，现在连续几次核验结果一样就提醒。"""
-        from media_inbox.core.worker import RECHECK_STABLE_TIMES
-        from media_inbox.providers.notify import ConsoleNotify
+        from cinedock.core.worker import RECHECK_STABLE_TIMES
+        from cinedock.providers.notify import ConsoleNotify
         notify = ConsoleNotify()
         self.reg.add_provider('notify', notify)
         self.cfg = {**self.cfg, 'providers': {'notify': ['console']}}
@@ -1323,13 +1323,13 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.cloud.receives()), 1)  # 始终不重发
 
     async def test_late_landing_is_rechecked_automatically_and_only_notified_when_giving_up(self):
-        from media_inbox.core.worker import RECHECK_FIRST_SEC, RECHECK_WINDOW_SEC
+        from cinedock.core.worker import RECHECK_FIRST_SEC, RECHECK_WINDOW_SEC
         self.cfg = {**self.cfg, 'providers': {'notify': ['console']}}
         self.pipeline = Pipeline(self.reg, self.store, self.cfg)
         self.cloud.add_share('share', 'S01E01.mkv', 'S01E02.mkv')
         self.cloud.receive_mode['share'] = 'partial'
         ctx = self.task(episodes=(1, 2))
-        with self.assertLogs('media_inbox.pipeline', 'INFO') as logs:
+        with self.assertLogs('cinedock.pipeline', 'INFO') as logs:
             manual = await self.execute(ctx)
         self.assertEqual(manual.state, TaskState.NEED_MANUAL)
         self.assertTrue(any(f'任务 {ctx.task_id}' in line and '后台自动复查' in line for line in logs.output))
@@ -1412,7 +1412,7 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.cloud.calls, [])
 
     async def test_worker_drains_parse_then_save_and_duplicate_tasks(self):
-        from media_inbox.providers.decision import DefaultDecision
+        from cinedock.providers.decision import DefaultDecision
         class Parser:
             name = 'fake'
             async def parse(self, ctx):
@@ -1459,8 +1459,8 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
 
     async def test_await_landing_wakes_immediately_when_cancelled(self):
         """停机取消时，转存后的轮询等待应立即结束，不卡满 180 秒。"""
-        from media_inbox.core.contracts import TransferUncertain
-        from media_inbox.core.io import run_blocking
+        from cinedock.core.contracts import TransferUncertain
+        from cinedock.core.io import run_blocking
 
         started = asyncio.Event()
         loop = asyncio.get_running_loop()
@@ -1479,7 +1479,7 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         self.assertLess(time.monotonic() - t0, 1.0)
 
     async def test_cancellation_waits_for_inflight_remote_thread(self):
-        from media_inbox.core.io import run_blocking
+        from cinedock.core.io import run_blocking
         started, release = threading.Event(), threading.Event()
         completed = []
         def remote_operation():
@@ -1525,9 +1525,9 @@ class TestCloudDownload(unittest.IsolatedAsyncioTestCase):
         return [c for c in self.cloud.calls if c[0] == kind]
 
     async def test_rss_ed2k_download_and_telegram_share_use_same_movie_history(self):
-        from media_inbox.core import secret_store, tmdb
-        from media_inbox.plugins import jellyfin
-        from media_inbox.providers import rss
+        from cinedock.core import secret_store, tmdb
+        from cinedock.plugins import jellyfin
+        from cinedock.providers import rss
         from tests.fakes import ingest
 
         reg = discover()
@@ -1981,19 +1981,19 @@ class TestStorageEpisodeSelection(unittest.TestCase):
         self.assertEqual([item["id"] for item in selected["files"]], ["2", "3"])
 
     def test_message_scope_requires_all_declared_episodes(self):
-        from media_inbox.core.contracts import NeedsManual
+        from cinedock.core.contracts import NeedsManual
         parsed = ParsedResource(media_type="tv", episodes=[9, 10])
         with self.assertRaises(NeedsManual):
             _select_video_items([{"id": "2", "name": "Show.S01E09.mkv"}], parsed, scope="message")
 
     def test_ambiguous_incremental_share_fails_closed(self):
-        from media_inbox.core.contracts import NeedsManual
+        from cinedock.core.contracts import NeedsManual
         parsed = ParsedResource(media_type="tv", episodes=[9])
         with self.assertRaises(NeedsManual):
             _select_video_items([{"id": "1", "name": "video.mkv"}], parsed)
 
     def test_all_stored_raises_already_stored(self):
-        from media_inbox.core.contracts import AlreadyStored
+        from cinedock.core.contracts import AlreadyStored
         with self.assertRaises(AlreadyStored):
             _select_video_items(self.ITEMS, ParsedResource(media_type="tv"), stored=[[1, 8], [1, 9], [1, 10]])
 
@@ -2003,7 +2003,7 @@ class TestStorageEpisodeSelection(unittest.TestCase):
         self.assertEqual([item["id"] for item in selected["files"]], ["1"])
 
     def test_movie_drops_small_extras_and_rejects_multiple_mains(self):
-        from media_inbox.core.contracts import NeedsManual
+        from cinedock.core.contracts import NeedsManual
         movie = ParsedResource(media_type="movie")
         items = [{"id": "m", "name": "Film.2160p.mkv", "size": 20_000},
                  {"id": "f", "name": "Featurette.mkv", "size": 900},
@@ -2017,7 +2017,7 @@ class TestStorageEpisodeSelection(unittest.TestCase):
 
     def test_disc_named_after_its_bundled_extras_is_still_the_movie(self):
         # 原盘文件名列出附带内容：「花絮中字」
-        from media_inbox.core.contracts import NeedsManual
+        from cinedock.core.contracts import NeedsManual
         disc = {"id": "d", "name": "[Film 2018][原盘 简繁字幕 花絮中字][40.91G].iso", "size": 40 << 30}
         trailer = {"id": "t", "name": "Film 预告片.mp4", "size": 80 << 20}
         movie = ParsedResource(media_type="movie")
@@ -2043,7 +2043,7 @@ class TestStorageEpisodeSelection(unittest.TestCase):
                          (["21", "22"], 2, [[2, 1], [2, 2]]))
 
     def test_ambiguous_multi_season_shares_still_stop_before_transfer(self):
-        from media_inbox.core.contracts import AlreadyStored, NeedsManual
+        from cinedock.core.contracts import AlreadyStored, NeedsManual
         cases = {
             "有文件名不带季号": [*self.MULTI, {"id": "9", "name": "Show.E03.mkv"}],
             "第 2 季第 1 集有多个文件": [*self.MULTI, {"id": "23", "name": "Show.S02E01.1080p.mkv"}],
@@ -2058,7 +2058,7 @@ class TestStorageEpisodeSelection(unittest.TestCase):
 
 
 class TestListDir(unittest.TestCase):
-    """Media Inbox 115 自己逐页列 115 目录：目录不在时报错而不是无限重试，翻页不重复计数，超时有限重试。"""
+    """CineDock 自己逐页列 115 目录：目录不在时报错而不是无限重试，翻页不重复计数，超时有限重试。"""
 
     def setUp(self):
         self.cloud = Cloud()

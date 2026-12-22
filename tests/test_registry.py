@@ -5,14 +5,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from media_inbox.core.registry import discover
+from cinedock.core.registry import discover
 
 
 class TestExternalPlugins(unittest.TestCase):
     def test_plugin_dir_is_loaded_and_broken_plugins_are_isolated(self):
         with tempfile.TemporaryDirectory() as root:
             Path(root, "audit_hook.py").write_text(
-                "from media_inbox.core.registry import register\n"
+                "from cinedock.core.registry import register\n"
                 "@register(kind='hook', stage='after_parse', order=99)\n"
                 "class AuditHook:\n"
                 "    name = 'audit_hook'\n"
@@ -36,9 +36,9 @@ class TestReimportedModules(unittest.TestCase):
         import importlib
         import sys
 
-        from media_inbox.core import registry as registry_module
+        from cinedock.core import registry as registry_module
         discover(plugin_dirs=[])
-        name = "media_inbox.plugins.tmdb_enrich"
+        name = "cinedock.plugins.tmdb_enrich"
         original, declarations = sys.modules.pop(name), list(registry_module._DECLARATIONS)
         try:
             importlib.import_module(name)
@@ -63,7 +63,7 @@ class TestDeclaredSlots(unittest.TestCase):
     def test_unknown_stage_or_event_is_reported_not_silently_ignored(self):
         with tempfile.TemporaryDirectory() as root:
             Path(root, "typo_ext.py").write_text(
-                "from media_inbox.core.registry import register\n"
+                "from cinedock.core.registry import register\n"
                 "@register('hook', stage='after_sav')\n"
                 "class TypoHook:\n"
                 "    name = 'typo_hook'\n"

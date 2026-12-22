@@ -9,8 +9,8 @@ from urllib.error import HTTPError
 
 import yaml
 
-from media_inbox.core import secret_store
-from media_inbox.core.config import normalize_config
+from cinedock.core import secret_store
+from cinedock.core.config import normalize_config
 
 from tests.fakes import LOCAL, MANUAL_REGEX, TestClient, WebCase
 
@@ -105,7 +105,7 @@ class TestConfigBlocks(WebCase):
     def test_directory_http_405_is_actionable_not_500(self):
         credentials = Mock(has_oauth=False)
         credentials.cookie_client.return_value.fs_files.side_effect = HTTPError('https://webapi.115.com/files',405,'blocked',{},None)
-        from media_inbox.providers.storage.auth115 import get_store
+        from cinedock.providers.storage.auth115 import get_store
         with patch.object(get_store(), 'cookie_client', credentials.cookie_client), patch.object(type(get_store()), 'has_oauth', property(lambda _: False)):
             response=self.client.get('/api/storage/dirs?cid=0')
         self.assertEqual(response.status_code,503)
@@ -183,7 +183,7 @@ class TestLlmSettings(WebCase):
     SECRETS = {"tmdb_api_key": "tmdb-key"}
 
     def test_model_list_and_connection_test_use_the_form_values(self):
-        from media_inbox.core import ai
+        from cinedock.core import ai
         self.assertEqual(self.client.post("/api/ai/models", json={}).status_code, 409)  # 还没有密钥
         self.client.put("/api/settings/secrets", json={"changes": {"llm_api_key": "sk-secret"}})
         fake, used = FakeLLM(["gpt-b", "gpt-a", "gpt-a"]), []
@@ -211,7 +211,7 @@ class TestLlmSettings(WebCase):
 
     def test_reasoning_effort_is_sent_on_every_request_when_set(self):
         import asyncio
-        from media_inbox.core import ai, runtime
+        from cinedock.core import ai, runtime
         with self.assertRaises(ValueError):
             normalize_config({"llm": {"reasoning_effort": "ultra"}})
         fake = FakeLLM()
@@ -224,7 +224,7 @@ class TestLlmSettings(WebCase):
 
     def test_rejected_reasoning_effort_does_not_break_requests(self):
         import asyncio
-        from media_inbox.core import ai, runtime
+        from cinedock.core import ai, runtime
         fake = FakeLLM(accepts={"low", "high"})
         with patch.object(ai, "_REJECTED_EFFORTS", set()), \
                 runtime.scope(normalize_config({"llm": {"reasoning_effort": "medium"}})):
@@ -236,7 +236,7 @@ class TestLlmSettings(WebCase):
             asyncio.run(ai.request(other, model="m", messages=[], reasoning_effort="high"))
 
     def test_supported_efforts_are_probed_and_remembered(self):
-        from media_inbox.core import ai
+        from cinedock.core import ai
         self.client.put("/api/settings/secrets", json={"changes": {"llm_api_key": "sk-secret"}})
         self.assertIsNone(self.client.get("/api/ai/efforts", params={"model": "m"}).json()["efforts"])
         fake = FakeLLM(accepts={"low", "high", "xhigh", "max"})

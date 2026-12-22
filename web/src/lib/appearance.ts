@@ -1,6 +1,6 @@
 /** 界面外观里只保存在当前浏览器的偏好：毛玻璃效果（默认开）。
  *  写在 <html data-glass="on|off">，CSS 据此切换半透明与背景剧照（见 tailwind-theme.css）。 */
-const KEY = 'media-inbox.glass';
+const KEY = 'cinedock.glass';
 const listeners = new Set<() => void>();
 
 export function glassEnabled(): boolean {

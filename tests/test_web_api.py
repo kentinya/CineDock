@@ -6,8 +6,8 @@ import time
 import unittest
 from unittest.mock import patch
 
-from media_inbox.core import secret_store
-from media_inbox.core.contracts import ParsedResource, PipelineContext, RawMessage, TaskState
+from cinedock.core import secret_store
+from cinedock.core.contracts import ParsedResource, PipelineContext, RawMessage, TaskState
 
 from tests.fakes import MANUAL_REGEX, SHARE, TestClient, WebCase, message
 
@@ -18,7 +18,7 @@ class TestManagementApi(WebCase):
     def prepare(self, root):
         self.frontend = root / "frontend"
         self.frontend.mkdir()
-        (self.frontend / "index.html").write_text("<html>Media Inbox 115 app</html>", encoding="utf-8")
+        (self.frontend / "index.html").write_text("<html>CineDock app</html>", encoding="utf-8")
         (self.frontend / "app.js").write_text("safe asset", encoding="utf-8")
         self.secret = root / "private.txt"
         self.secret.write_text("MUST_NOT_BE_EXPOSED", encoding="utf-8")
@@ -30,26 +30,26 @@ class TestManagementApi(WebCase):
         response = self.client.get("/api/config")
         self.assertEqual(response.status_code, 200)
         self.assertIn("save_dirs", response.json()["config"])
-        self.assertNotIn("MEDIA_INBOX_115_COOKIES", response.text)
+        self.assertNotIn("CINEDOCK_115_COOKIES", response.text)
 
     def test_logs_can_be_cleared(self):
         root = self.root
-        (root / "media_inbox.log").write_text("2026-10-23 10:00:00 INFO media_inbox | 一行\n", encoding="utf-8")
-        (root / "media_inbox.log.1").write_text("旧日志\n", encoding="utf-8")
-        (root / "media_inbox.log.2").write_text("更旧\n", encoding="utf-8")
-        (root / "media_inbox.log.bak").write_text("不是轮转文件\n", encoding="utf-8")
+        (root / "cinedock.log").write_text("2026-10-23 10:00:00 INFO cinedock | 一行\n", encoding="utf-8")
+        (root / "cinedock.log.1").write_text("旧日志\n", encoding="utf-8")
+        (root / "cinedock.log.2").write_text("更旧\n", encoding="utf-8")
+        (root / "cinedock.log.bak").write_text("不是轮转文件\n", encoding="utf-8")
         self.assertEqual(len(self.client.get("/api/logs").json()["lines"]), 1)
         response = self.client.post("/api/logs/clear")
         self.assertEqual(response.status_code, 200)
         self.assertGreater(response.json()["freed"], 0)
-        self.assertEqual(self.client.get("/api/logs").json(), {"lines": [], "path": str(root / "media_inbox.log"), "exists": True})
-        self.assertFalse((root / "media_inbox.log.1").exists() or (root / "media_inbox.log.2").exists())
-        self.assertTrue((root / "media_inbox.log.bak").exists())
+        self.assertEqual(self.client.get("/api/logs").json(), {"lines": [], "path": str(root / "cinedock.log"), "exists": True})
+        self.assertFalse((root / "cinedock.log.1").exists() or (root / "cinedock.log.2").exists())
+        self.assertTrue((root / "cinedock.log.bak").exists())
 
 
     def test_spa_routes_and_assets_still_work(self):
         self.assertEqual(self.client.get('/app.js').text, 'safe asset')
-        self.assertIn('Media Inbox 115 app', self.client.get('/tasks/123').text)
+        self.assertIn('CineDock app', self.client.get('/tasks/123').text)
 
     def test_traversal_and_symlinks_cannot_read_files_outside_frontend(self):
         for path in (
@@ -70,7 +70,7 @@ class TestManagementApi(WebCase):
         self.assertNotIn('MUST_NOT_BE_EXPOSED', response.text)
 
     def test_reconcile_preserves_manifest_and_only_queues_readback(self):
-        from media_inbox.core.contracts import ParsedResource, TaskState
+        from cinedock.core.contracts import ParsedResource, TaskState
         ctx = PipelineContext(RawMessage('@test', '1', 'test'))
         ctx.parsed = ParsedResource(is_media=True, share_code='share')
         ctx.state = TaskState.NEED_MANUAL
@@ -102,7 +102,7 @@ class TestManagementApi(WebCase):
         self.assertEqual(self.config_path.read_text(), before)
 
     def test_health_reports_runtime_and_does_not_treat_credentials_as_connected(self):
-        from media_inbox.providers.storage import auth115
+        from cinedock.providers.storage import auth115
         secret_store.current().update({"telegram_api_id": "1", "telegram_api_hash": "dummy"})
         auth115.get_store().set_cookies("UID=1;CID=2;SEID=3")
         dashboard = self.client.get("/api/dashboard").json()
@@ -133,7 +133,7 @@ class TestManagementApi(WebCase):
         self.assertEqual(p115_status(), "expired")
 
     def test_failed_delivery_can_be_requeued_without_mutating_resource_task(self):
-        from media_inbox.core.contracts import TaskState
+        from cinedock.core.contracts import TaskState
         store = self.app.state.store
         ctx = PipelineContext(RawMessage("@test", "outbox", "text"))
         ctx.state = TaskState.DONE
@@ -217,7 +217,7 @@ class TestAuth115Api(WebCase):
     """115 混合鉴权 Web API：状态、cookie 录入校验、开放平台扫码流程。"""
 
     def prepare(self, root):
-        from media_inbox.providers.storage import auth115
+        from cinedock.providers.storage import auth115
         self.auth115 = auth115
         self.cred_store = auth115.CredentialStore(root / "creds.json")
         singleton = patch.object(auth115, "get_store", lambda: self.cred_store)
@@ -235,7 +235,7 @@ class TestAuth115Api(WebCase):
         self.assertEqual(resp.status_code, 422)
 
     def test_cookie_is_probed_before_it_replaces_the_saved_one(self):
-        from media_inbox.providers.storage.auth115 import AuthState
+        from cinedock.providers.storage.auth115 import AuthState
         cookies = "UID=1_A1_2;CID=c;SEID=s"
         for state, error, status in ((AuthState.EXPIRED, "", 409), (AuthState.ERROR, "timeout", 409)):
             with self.subTest(state=state), patch.object(self.cred_store, "probe_cookies", return_value=(state, error)):
@@ -356,7 +356,7 @@ class TestAuth115Api(WebCase):
 
     def test_status_and_dirs_sync_worker_health_and_cooldown(self):
         import time
-        from media_inbox.providers.storage.auth115 import AuthState
+        from cinedock.providers.storage.auth115 import AuthState
         self.cred_store.set_cookies("UID=1;CID=2;SEID=3")
         now = time.time()
         self.app.state.store.heartbeat("p115_cookie", status=AuthState.ACTIVE, error="", updated_at=now + 10)
@@ -391,7 +391,7 @@ class TestAiRoutes(WebCase):
 class TestRealtimeShutdown(unittest.IsolatedAsyncioTestCase):
     async def test_close_all_streams_ends_open_sse_even_when_queue_is_full(self):
         # 停止时不结束推送流，uvicorn 会一直等这条长连接，直到 systemd / Docker 超时强杀
-        from media_inbox.web.realtime import EventBus, close_all_streams, event_stream
+        from cinedock.web.realtime import EventBus, close_all_streams, event_stream
         bus = EventBus(store=None)
         stream = event_stream(bus)
         self.assertEqual(await anext(stream), b": connected\n\n")

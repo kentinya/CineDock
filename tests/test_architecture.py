@@ -1,4 +1,4 @@
-"""分层约束：核心层（media_inbox/core）不依赖具体的存储、来源、通知 Provider 与插件。
+"""分层约束：核心层（cinedock/core）不依赖具体的存储、来源、通知 Provider 与插件。
 
 扩展靠注册表与 ``provides`` 能力接入内核；内核反过来 import 某个扩展，就是把它写死在核心里。
 """
@@ -8,10 +8,10 @@ import ast
 import unittest
 from pathlib import Path
 
-import media_inbox
+import cinedock
 
-ROOT = Path(media_inbox.__file__).resolve().parent
-FORBIDDEN = ("media_inbox.providers", "media_inbox.plugins")
+ROOT = Path(cinedock.__file__).resolve().parent
+FORBIDDEN = ("cinedock.providers", "cinedock.plugins")
 
 
 def imported_modules(path: Path) -> set[str]:
@@ -43,8 +43,8 @@ class TestLayering(unittest.TestCase):
     def test_the_checker_resolves_relative_imports(self):
         # 防止检查器自己失效：一个已知的相对导入必须被还原成绝对名
         names = imported_modules(ROOT / "providers" / "storage" / "p115.py")
-        self.assertIn("media_inbox.providers.storage.auth115", names)
-        self.assertIn("media_inbox.core.contracts", names)  # ``from ...core.contracts import``
+        self.assertIn("cinedock.providers.storage.auth115", names)
+        self.assertIn("cinedock.core.contracts", names)  # ``from ...core.contracts import``
 
     def test_workers_and_providers_load_without_the_web_dependencies(self):
         # 路由模块用 fastapi（可选依赖）：只有管理服务调用 web_router 时才导入，Provider 本身不能在导入时依赖它

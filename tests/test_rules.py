@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 
-from media_inbox.core import rules
-from media_inbox.core.config import normalize_config
-from media_inbox.core.contracts import Decision, ParsedResource
-from media_inbox.providers.decision import DefaultDecision
+from cinedock.core import rules
+from cinedock.core.config import normalize_config
+from cinedock.core.contracts import Decision, ParsedResource
+from cinedock.providers.decision import DefaultDecision
 
 from tests.fakes import ServiceCase, media, message
 

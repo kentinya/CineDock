@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import json
 
-from media_inbox.core.contracts import NeedsManual, ParsedResource
-from media_inbox.core.service import ConflictError
-from media_inbox.core.validation import validate_resource
+from cinedock.core.contracts import NeedsManual, ParsedResource
+from cinedock.core.service import ConflictError
+from cinedock.core.validation import validate_resource
 
 
-from media_inbox.providers.storage.p115 import P115Storage
-from media_inbox.providers.storage.selection import _select_video_items
+from cinedock.providers.storage.p115 import P115Storage
+from cinedock.providers.storage.selection import _select_video_items
 
 from tests.fakes import FakeAI, ServiceCase, done_task, media, message
 
