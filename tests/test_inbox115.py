@@ -4,11 +4,11 @@ from unittest.mock import AsyncMock, patch
 
 import httpx2
 
-from reelay.core.contracts import Decision, TaskState
-from reelay.core.pipeline import Pipeline
-from reelay.core.registry import discover
-from reelay.plugins import jellyfin
-from reelay.providers import dryrun, rss
+from media_inbox.core.contracts import Decision, TaskState
+from media_inbox.core.pipeline import Pipeline
+from media_inbox.core.registry import discover
+from media_inbox.plugins import jellyfin
+from media_inbox.providers import dryrun, rss
 from tests.fakes import PipelineCase, tv_ctx
 
 
@@ -73,7 +73,7 @@ class TestInbox(PipelineCase):
         self.assertEqual(self.storage.drive.iterdir(manifest["staging_cid"])[0]["name"], manifest["files"][0]["name"])
 
     async def test_ed2k_pack_skips_jellyfin_and_verified_share_episodes(self):
-        from reelay.core.parse_rules import parse_ed2k
+        from media_inbox.core.parse_rules import parse_ed2k
 
         self.set_inventory([
             {"Type": "Series", "Id": "s", "Name": "剧", "ProviderIds": {"Tmdb": "100"}},
@@ -126,7 +126,7 @@ class TestInbox(PipelineCase):
         received = []
 
         async def emit(raw):
-            from reelay.core.contracts import PipelineContext
+            from media_inbox.core.contracts import PipelineContext
             if await self.pl.accept(PipelineContext(raw)):
                 received.append(raw)
 
@@ -149,7 +149,7 @@ class TestInbox(PipelineCase):
         self.assertEqual([item["work"]["tmdb"] for item in data["movies"]], ["movie:1", "movie:2"])
 
     async def test_telegram_ai_ed2k_preserves_file_and_keeps_link_local(self):
-        from reelay.core import secret_store, tmdb
+        from media_inbox.core import secret_store, tmdb
         from tests.fakes import FakeAI, ingest, media, message
 
         model = FakeAI(media())
@@ -170,8 +170,8 @@ class TestInbox(PipelineCase):
         self.assertEqual(ctx.result["saved_files"], ["Show.S01E03.mkv"])
 
     async def test_rss_to_automatic_transfer(self):
-        from reelay.core import secret_store, tmdb
-        from reelay.core.contracts import PipelineContext
+        from media_inbox.core import secret_store, tmdb
+        from media_inbox.core.contracts import PipelineContext
         from tests.fakes import ingest
         self.pl.apply_config({**self.pl.cfg, "sources": [{"bot": "rss:film", "parser": "regex"}]})
         item = next(rss.entries("rss:film", b"""<rss version="2.0"><channel><item>

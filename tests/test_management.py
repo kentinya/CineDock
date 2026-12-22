@@ -7,12 +7,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from reelay.core.config import load_config
-from reelay.core.contracts import ParsedResource, PipelineContext, RawMessage, TaskState
-from reelay.core.pipeline import Pipeline
-from reelay.core.registry import discover
-from reelay.core.service import ConflictError, ManagementService
-from reelay.core.store import Store
+from media_inbox.core.config import load_config
+from media_inbox.core.contracts import ParsedResource, PipelineContext, RawMessage, TaskState
+from media_inbox.core.pipeline import Pipeline
+from media_inbox.core.registry import discover
+from media_inbox.core.service import ConflictError, ManagementService
+from media_inbox.core.store import Store
 
 
 class TestManagementService(unittest.TestCase):
@@ -108,7 +108,7 @@ class TestManagementService(unittest.TestCase):
 
 
     def test_config_save_rejects_stale_revisions(self):
-        from reelay.core.config import config_revision
+        from media_inbox.core.config import config_revision
         current = self.service.get_config()
         saved = asyncio.run(self.service.save_config({**current, "save_dirs": {"默认": "123"}},
                                              expected_revision=config_revision(current)))

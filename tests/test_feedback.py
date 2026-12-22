@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import json
 
-from reelay.core.contracts import NeedsManual, ParsedResource
-from reelay.core.service import ConflictError
-from reelay.core.validation import validate_resource
+from media_inbox.core.contracts import NeedsManual, ParsedResource
+from media_inbox.core.service import ConflictError
+from media_inbox.core.validation import validate_resource
 
 
-from reelay.providers.storage.p115 import P115Storage
-from reelay.providers.storage.selection import _select_video_items
+from media_inbox.providers.storage.p115 import P115Storage
+from media_inbox.providers.storage.selection import _select_video_items
 
 from tests.fakes import FakeAI, ServiceCase, done_task, media, message
 

@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 
-from reelay.core import rules
-from reelay.core.config import normalize_config
-from reelay.core.contracts import Decision, ParsedResource
-from reelay.providers.decision import DefaultDecision
+from media_inbox.core import rules
+from media_inbox.core.config import normalize_config
+from media_inbox.core.contracts import Decision, ParsedResource
+from media_inbox.providers.decision import DefaultDecision
 
 from tests.fakes import ServiceCase, media, message
 

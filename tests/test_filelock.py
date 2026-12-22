@@ -9,7 +9,7 @@ import time
 import unittest
 from pathlib import Path
 
-from reelay.core import filelock
+from media_inbox.core import filelock
 
 
 @unittest.skipUnless(os.name == "posix", "fcntl.flock 仅 POSIX 可用")
@@ -59,7 +59,7 @@ class TestFileLock(unittest.TestCase):
     def test_kernel_releases_when_holder_process_exits(self):
         # 子进程持有锁 1.2s 后退出：期间父进程非阻塞拿不到；退出后自动释放可重获。
         code = (
-            "import sys, time; from reelay.core import filelock;"
+            "import sys, time; from media_inbox.core import filelock;"
             "h = filelock.hold(sys.argv[1]); assert h is not None;"
             "time.sleep(1.2)"
         )

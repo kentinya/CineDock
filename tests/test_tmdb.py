@@ -5,9 +5,9 @@ import asyncio
 import unittest
 from unittest.mock import patch
 
-from reelay.core import runtime, secret_store, tmdb
-from reelay.core.contracts import ParsedResource, PipelineContext, RawMessage
-from reelay.plugins.tmdb_enrich import TmdbEnrich, search_kinds
+from media_inbox.core import runtime, secret_store, tmdb
+from media_inbox.core.contracts import ParsedResource, PipelineContext, RawMessage
+from media_inbox.plugins.tmdb_enrich import TmdbEnrich, search_kinds
 
 from tests.fakes import message
 
@@ -88,7 +88,7 @@ class TestTmdbMatching(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(search_kinds(None, False), ["tv", "movie"])
 
     async def test_unknown_type_searches_tv_and_movie_and_takes_the_closer_match(self):
-        from reelay.providers.parser import _regex_parse
+        from media_inbox.providers.parser import _regex_parse
         share = "https://115.com/s/abc123?password=abcd"
         # 降级到规则解析时看不出是剧集：不猜电影
         ctx = message(text=f"🎬 嫁金钗 (2026) DV 60FPS\n{share}")
@@ -168,7 +168,7 @@ class TestAdVerdict(unittest.IsolatedAsyncioTestCase):
 
 class TestTmdbDegrade(unittest.TestCase):
     def test_no_key_pass_through(self):
-        from reelay.plugins.tmdb_enrich import TmdbEnrich
+        from media_inbox.plugins.tmdb_enrich import TmdbEnrich
         h = TmdbEnrich()
         ctx = PipelineContext(raw=RawMessage(source="@b", msg_id="1", text="x"))
         ctx.parsed = ParsedResource(is_media=True, title="某片")

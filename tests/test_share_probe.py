@@ -8,9 +8,9 @@ import types
 import unittest
 from unittest.mock import patch
 
-from reelay.core import runtime
-from reelay.core.contracts import ParsedResource, TaskState
-from reelay.core.registry import Registry, discover
+from media_inbox.core import runtime
+from media_inbox.core.contracts import ParsedResource, TaskState
+from media_inbox.core.registry import Registry, discover
 
 
 from tests.fakes import PipelineCase, message
@@ -43,7 +43,7 @@ class TestShareProbe(PipelineCase):
         self.parsed = ParsedResource(is_media=True, title="剧", year=2026, media_type="tv", share_code="abc")
 
     def test_describe_share_reads_season_episodes_and_size(self):
-        from reelay.providers.storage.selection import describe_share
+        from media_inbox.providers.storage.selection import describe_share
         fs = FakeShareFS({0: [share_dir(1), share_file("说明.txt")],
                           1: [share_file(f"Show.S01E{ep:02d}.2160p.mkv", 1024 ** 3) for ep in range(1, 11)]})
         result = describe_share(fs, self.parsed)
@@ -52,7 +52,7 @@ class TestShareProbe(PipelineCase):
         self.assertEqual(self.parsed.episodes, [])  # 不改识别结果
 
     def test_describe_share_flags_problems_before_approval(self):
-        from reelay.providers.storage.selection import describe_share
+        from media_inbox.providers.storage.selection import describe_share
         multi = FakeShareFS({0: [share_dir(1), share_dir(2)], 1: [share_file("A.S01E01.mkv")], 2: [share_file("A.S02E01.mkv")]})
         result = describe_share(multi, self.parsed)  # 跨多季按季转存，不再转人工
         self.assertEqual((result["status"], result["season"], result["pairs"]), ("ok", None, [[1, 1], [2, 1]]))
@@ -79,7 +79,7 @@ class TestShareProbe(PipelineCase):
     async def test_reads_through_the_tasks_storage_not_a_fixed_name(self):
         """第三方存储的链接在 parsed.links 里（没有 115 分享码，也没有电驴链接）：同样在线程里读取、
         按是否缺集数决定列不列季集、受并发上限约束，出错只记下状态，不按「没有分享码」误当电驴链接。"""
-        from reelay.plugins import share_probe
+        from media_inbox.plugins import share_probe
         calls = []
 
         def inspect(parsed, read):
@@ -109,7 +109,7 @@ class TestShareProbe(PipelineCase):
 
     async def test_correction_that_changes_what_to_read_is_reread(self):
         """修正识别把电影改成剧集（或改了季）后，只查过状态的结果不能沿用 12 小时：补读时列出分享读季集。"""
-        from reelay.plugins import share_probe
+        from media_inbox.plugins import share_probe
         reads = []
 
         def inspect(parsed, read):
@@ -134,7 +134,7 @@ class TestShareProbe(PipelineCase):
         self.assertEqual(reads, [False, True])
 
     async def probe(self, ctx, describe):
-        from reelay.plugins import share_probe
+        from media_inbox.plugins import share_probe
         hook = share_probe.ShareProbe()
         inspect = lambda parsed, read: describe(parsed) if read else {"status": "available"}  # noqa: E731
         with self.storage_scope(inspect):
@@ -143,7 +143,7 @@ class TestShareProbe(PipelineCase):
 
     async def test_backlog_is_read_concurrently_up_to_the_limit(self):
         """停机后补拉的一批消息：同时读几个分享（请求频率由存储 Provider 限流），不再逐条排队、每条再等几秒。"""
-        from reelay.plugins import share_probe
+        from media_inbox.plugins import share_probe
         hook = share_probe.ShareProbe()
         running, peak, release = [0], [0], threading.Event()
         lock = threading.Lock()
@@ -202,9 +202,9 @@ class TestShareProbe(PipelineCase):
 
 
     async def test_ed2k_hook_records_movie_and_series_metadata_without_115(self):
-        from reelay.core.parse_rules import parse_ed2k
-        from reelay.plugins.share_probe import PROBE_VERSION, ShareProbe
-        from reelay.providers.storage import P115Storage
+        from media_inbox.core.parse_rules import parse_ed2k
+        from media_inbox.plugins.share_probe import PROBE_VERSION, ShareProbe
+        from media_inbox.providers.storage import P115Storage
 
         # 只提供凭证就绪标志，不提供客户端：电驴探测不应访问 115。
         storage = P115Storage(auth=types.SimpleNamespace(has_cookie=True))
@@ -236,7 +236,7 @@ class TestShareProbe(PipelineCase):
                     self.assertEqual(ctx.trail[-1].split(" ", 2)[2], summary)
                     self.assertEqual((ctx.parsed.season, ctx.parsed.episodes), (None, []))
     def test_movie_summary_omits_empty_episode_suffix(self):
-        from reelay.plugins.share_probe import ShareProbe
+        from media_inbox.plugins.share_probe import ShareProbe
         result = {"status": "ok", "videos": 1, "season": None, "episodes": [], "pairs": []}
         self.assertEqual(ShareProbe._summary(result), "读取分享：1 个视频")
 
@@ -254,7 +254,7 @@ class TestShareProbe(PipelineCase):
 
 
     async def test_multi_season_pairs_reach_task_list(self):
-        from reelay.core.service import ManagementService
+        from media_inbox.core.service import ManagementService
         pending = message(msg_id="1")
         pending.parsed, pending.state = self.parsed, TaskState.PENDING_APPROVAL
         pending.ns("share").update(status="ok", videos=4, season=None, episodes=[1, 2],
@@ -275,14 +275,14 @@ class TestShareProbe(PipelineCase):
         self.assertIsNone(rows[single.task_id]["episode_pairs"])
 
     async def test_pending_tasks_are_read_once_at_startup(self):
-        from reelay.plugins import share_probe
+        from media_inbox.plugins import share_probe
         ctx = message()
         ctx.parsed, ctx.state = self.parsed, TaskState.PENDING_APPROVAL
         self.store.save_task(ctx)
         pipeline = self.pipeline(registry=discover())
         gone = lambda self, parsed, *, describe: {"status": "unavailable", "note": "分享无法访问：访问码错误"}  # noqa: E731
-        with patch("reelay.providers.storage.P115Storage.ready", lambda self: True), \
-                patch("reelay.providers.storage.P115Storage.inspect_share", gone):
+        with patch("media_inbox.providers.storage.P115Storage.ready", lambda self: True), \
+                patch("media_inbox.providers.storage.P115Storage.inspect_share", gone):
             self.assertEqual(await pipeline.refresh_metadata(), 1)
             self.assertEqual(await pipeline.refresh_metadata(), 0)
             stored = self.store.get_task(ctx.task_id)
@@ -292,17 +292,17 @@ class TestShareProbe(PipelineCase):
             self.assertEqual(await pipeline.refresh_metadata(), 1)
 
     async def test_share_status_is_checked_before_listing_and_rechecked_when_old(self):
-        from reelay.plugins import share_probe
+        from media_inbox.plugins import share_probe
         snaps = {"gone": {"state": True, "data": {"shareinfo": {"share_state": 7, "forbid_reason": "链接已过期"}}},
                  "late": {"state": True, "data": {"shareinfo": {"share_state": 1, "expire_time": 1}}},
                  "ok": {"state": True, "data": {"shareinfo": {"share_state": 1, "expire_time": 0}}}}
         client = types.SimpleNamespace(share_snap=lambda payload: snaps[payload["share_code"]])
         listed = []
-        from reelay.providers.storage import P115Storage
+        from media_inbox.providers.storage import P115Storage
         storage = P115Storage(auth=types.SimpleNamespace(cookie_client=lambda: client))
-        with patch("reelay.providers.storage.p115.describe_share",
+        with patch("media_inbox.providers.storage.p115.describe_share",
                    lambda fs, parsed: listed.append(parsed) or {"status": "ok"}), \
-                patch("reelay.providers.storage.p115.P115Share", lambda *a: None):
+                patch("media_inbox.providers.storage.p115.P115Share", lambda *a: None):
             for code, read in (("gone", True), ("late", False)):
                 parsed = ParsedResource(**{**self.parsed.__dict__, "share_code": code})
                 self.assertEqual(storage.inspect_share(parsed, describe=read),
@@ -325,7 +325,7 @@ class TestShareProbe(PipelineCase):
 
 class TestShareCheck(unittest.TestCase):
     def test_one_request_returns_status_and_root_files(self):
-        from reelay.providers.storage.drive import share_check
+        from media_inbox.providers.storage.drive import share_check
         snaps = []
         client = types.SimpleNamespace(share_snap=lambda payload: snaps.append(payload) or {
             "state": True, "data": {"shareinfo": {"forbid_reason": ""},
@@ -339,7 +339,7 @@ class TestShareCheck(unittest.TestCase):
 
     def test_root_videos_fill_resolution_source_and_size(self):
         """文件名没写分辨率时用 115 识别的清晰度（vdi 5 = 2160p、4 = 1080p，别的值不认）；片源按文件名。"""
-        from reelay.providers.storage.selection import share_root_facts
+        from media_inbox.providers.storage.selection import share_root_facts
         plain = [{"name": f"在你灿烂的季节(2026) - S01E0{i} - 第 {i} 集.mkv", "size": 2 * 1024 ** 3, "vdi": 4}
                  for i in (7, 8)]
         self.assertEqual(share_root_facts([*plain, {"name": "封面.jpg", "size": 1, "vdi": None}], True),

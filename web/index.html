@@ -4,17 +4,17 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <script>
-      // 首屏防主题闪烁：在 React/next-themes 挂载前，按 storageKey=reelay-theme 的已存偏好
+      // 首屏防主题闪烁：在 React/next-themes 挂载前，按 storageKey=media-inbox-theme 的已存偏好
       // 同步给 <html> 加 dark class（与 src/index.tsx 的 ThemeProvider 配置一致，默认深色）。
       (function () {
         try {
-          var t = localStorage.getItem('reelay-theme');
+          var t = localStorage.getItem('media-inbox-theme');
           var dark = !t || t === 'dark' ||
             (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
           var root = document.documentElement;
           root.classList.toggle('dark', dark);
           root.style.colorScheme = dark ? 'dark' : 'light';
-          root.dataset.glass = localStorage.getItem('reelay.glass') === 'off' ? 'off' : 'on';
+          root.dataset.glass = localStorage.getItem('media-inbox.glass') === 'off' ? 'off' : 'on';
         } catch (e) { /* 禁用存储时交给 next-themes 与默认样式 */ }
       })();
     </script>

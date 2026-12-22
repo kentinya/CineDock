@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from telethon.errors import FloodWaitError
 
-from reelay.core import telegram
+from media_inbox.core import telegram
 
 
 def flood(seconds: int) -> FloodWaitError:
@@ -51,7 +51,7 @@ class TestPeer(unittest.TestCase):
 
 class TestBackoff(unittest.TestCase):
     def drop_after(self, backoff, lived):
-        with patch("reelay.core.telegram.time.monotonic", side_effect=[1000.0, 1000.0 + lived]):
+        with patch("media_inbox.core.telegram.time.monotonic", side_effect=[1000.0, 1000.0 + lived]):
             backoff.connected()
             return backoff.next_delay()
 

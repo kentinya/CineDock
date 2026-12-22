@@ -278,7 +278,7 @@ export function TelegramTab({ config, setField, secrets, onSecrets }: { config: 
     <div className="space-y-5">
       <Notice tone="info" icon={Info}>
         Telegram 账号 {RESTART_HINT}首次使用个人账号监听时，还要在终端运行一次
-        <code className="mx-1 rounded bg-muted px-1 font-mono text-xs">python -m reelay.login</code>登录。国内网络连不上 Telegram 时，先在「网络代理」里设置代理。
+        <code className="mx-1 rounded bg-muted px-1 font-mono text-xs">python -m media_inbox.login</code>登录。国内网络连不上 Telegram 时，先在「网络代理」里设置代理。
       </Notice>
       <div className="grid gap-5 xl:grid-cols-2 xl:items-start">
         <Panel icon={Send} title="个人账号（监听来源）" description="在 my.telegram.org 申请 API ID 与 API Hash，用你自己的账号收听资源 Bot 与频道。" bodyClassName="p-4 sm:p-5">

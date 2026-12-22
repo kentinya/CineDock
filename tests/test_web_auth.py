@@ -26,7 +26,7 @@ class TestWebAuthGuard(WebCase):
                         .replace("{pickcode}", "abc")
 
     def test_every_non_public_api_route_requires_login(self):
-        from reelay.web.auth import PUBLIC_PATHS
+        from media_inbox.web.auth import PUBLIC_PATHS
         checked = 0
         for method, path in self.api_routes():
             if path in PUBLIC_PATHS:
@@ -37,7 +37,7 @@ class TestWebAuthGuard(WebCase):
         self.assertGreater(checked, 30)
 
     def test_login_grants_access_and_forged_or_expired_sessions_fail(self):
-        self.client.cookies.set("reelay_session", "forged")
+        self.client.cookies.set("media_inbox_session", "forged")
         self.assertEqual(self.client.get("/api/events").status_code, 401)
         self.client.cookies.clear()
         self.assertEqual(self.client.get("/api/auth/status").json(), {"auth_required": True, "authenticated": False,
@@ -46,13 +46,13 @@ class TestWebAuthGuard(WebCase):
         self.assertEqual(self.client.get("/api/auth/status").json()["authenticated"], True)
         self.assertEqual(self.client.get("/api/config").status_code, 200)
         # 会话存在数据库里：Web 重启（同一数据目录新建应用）后仍然有效
-        from reelay.web import create_app
-        cookie = self.client.cookies.get("reelay_session")
+        from media_inbox.web import create_app
+        cookie = self.client.cookies.get("media_inbox_session")
         stored = [r["token_hash"] for r in self.app.state.store._conn.execute("SELECT * FROM web_sessions")]
         self.assertEqual(len(stored), 1)
         self.assertNotIn(cookie, stored)  # 数据库里只有哈希
         with TestClient(create_app(data_dir=self.root), base_url=LOCAL) as restarted:
-            restarted.cookies.set("reelay_session", cookie)
+            restarted.cookies.set("media_inbox_session", cookie)
             self.assertEqual(restarted.get("/api/config").status_code, 200)
         with self.app.state.store._conn as conn:
             conn.execute("UPDATE web_sessions SET expires_at=?", (time.time() - 1,))
@@ -69,8 +69,8 @@ class TestWebAuthGuard(WebCase):
         import asyncio
         import threading
 
-        from reelay.core import secret_store
-        from reelay.web import auth
+        from media_inbox.core import secret_store
+        from media_inbox.web import auth
         checks, gate = [], threading.Event()
 
         def slow_check(password):
@@ -98,8 +98,8 @@ class TestWebAuthGuard(WebCase):
         import asyncio
         import threading
 
-        from reelay.core import secret_store
-        from reelay.web import auth
+        from media_inbox.core import secret_store
+        from media_inbox.web import auth
         running, peak, lock = [0], [0], threading.Lock()
 
         def slow_check(password):
@@ -130,8 +130,8 @@ class TestWebAuthGuard(WebCase):
         import asyncio
         import threading
 
-        from reelay.core import secret_store
-        from reelay.web import auth
+        from media_inbox.core import secret_store
+        from media_inbox.web import auth
         gate = threading.Event()
 
         def slow_check(password):
@@ -162,8 +162,8 @@ class TestWebAuthGuard(WebCase):
         import asyncio
         import threading
 
-        from reelay.core import secret_store
-        from reelay.web import auth
+        from media_inbox.core import secret_store
+        from media_inbox.web import auth
         gate, real = threading.Event(), secret_store.current().check_password
 
         def check(password):
@@ -196,7 +196,7 @@ class TestWebAuthGuard(WebCase):
 
     def test_a_blocked_client_is_not_evicted_to_make_room(self):
         """失败记录满了时先丢没被封禁的；封禁期内的不能被大量新地址挤掉，全是封禁期内的就拒绝新客户端。"""
-        from reelay.web import auth
+        from media_inbox.web import auth
 
         def login(ip, password="bad"):
             return TestClient(self.app, base_url=LOCAL, client=(ip, 50000)).post(
@@ -215,7 +215,7 @@ class TestWebAuthGuard(WebCase):
 
     def test_attempts_outside_the_window_do_not_keep_a_client_blocked(self):
         """记录满了时，早已解封的客户端（窗口内只剩一次尝试）可以腾出位置，不能因为留着过期记录被当成仍在封禁期。"""
-        from reelay.web import auth
+        from media_inbox.web import auth
         clock = [1000.0]
 
         def login(ip, password="bad"):
@@ -236,8 +236,8 @@ class TestWebAuthGuard(WebCase):
         import asyncio
         import threading
 
-        from reelay.core import secret_store
-        from reelay.web import auth
+        from media_inbox.core import secret_store
+        from media_inbox.web import auth
         gate, real = threading.Event(), secret_store.current().check_password
 
         def check(password):
@@ -269,7 +269,7 @@ class TestWebAuthGuard(WebCase):
             self.assertEqual(asyncio.run(scenario()), 200)
 
     def test_ipv6_clients_are_throttled_per_64_network(self):
-        from reelay.web import auth
+        from media_inbox.web import auth
         self.assertEqual(auth._rate_key("2001:db8:1:2::a"), auth._rate_key("2001:db8:1:2:ffff::1"))
         self.assertNotEqual(auth._rate_key("2001:db8:1:2::a"), auth._rate_key("2001:db8:1:3::a"))
         self.assertEqual(auth._rate_key("::ffff:203.0.113.5"), "203.0.113.5")
@@ -300,14 +300,14 @@ class TestWebAuthGuard(WebCase):
 
 
     def test_health_hides_runtime_details_without_login(self):
-        self.assertEqual(self.client.get("/api/health").json(), {"ok": True, "service": "reelay"})
+        self.assertEqual(self.client.get("/api/health").json(), {"ok": True, "service": "media-inbox-115"})
 
 
 class TestLoginThrottle(unittest.TestCase):
     """登录限流的记录结构：封禁、解封、撤销与腾位置，以及记录满了时每次请求的开销。"""
 
     def setUp(self):
-        from reelay.web import auth
+        from media_inbox.web import auth
         self.auth = auth
         self.throttle = auth.LoginThrottle()
 
@@ -438,12 +438,12 @@ class TestLocalOnlyAndCrossSite(WebCase):
 
 class TestMountedUnderPrefix(WebCase):
     SECRETS = {"web_password": "pw"}
-    ROOT_PATH = "/reelay"
+    ROOT_PATH = "/media-inbox"
 
     def test_prefix_does_not_bypass_the_guard(self):
-        self.assertEqual(self.client.get("/reelay/api/config").status_code, 401)
-        self.assertEqual(self.client.post("/reelay/api/auth/login", json={"password": "pw"}).status_code, 200)
-        self.assertEqual(self.client.get("/reelay/api/config").status_code, 200)
+        self.assertEqual(self.client.get("/media-inbox/api/config").status_code, 401)
+        self.assertEqual(self.client.post("/media-inbox/api/auth/login", json={"password": "pw"}).status_code, 200)
+        self.assertEqual(self.client.get("/media-inbox/api/config").status_code, 200)
 
 
 class TestNoPasswordAccess(WebCase):
@@ -468,7 +468,7 @@ class TestNoPasswordAccess(WebCase):
     def test_docker_gateway_counts_as_local(self):
         """宿主机经端口映射访问时，请求来自容器的默认网关。"""
         gateway = TestClient(self.app, base_url="http://127.0.0.1:28080", client=("172.18.0.1", 50000))
-        with patch("reelay.web.auth._default_gateways", return_value=frozenset({"172.18.0.1"})):
+        with patch("media_inbox.web.auth._default_gateways", return_value=frozenset({"172.18.0.1"})):
             self.assertEqual(gateway.get("/api/config").status_code, 200)
 
     def test_ipv4_mapped_ipv6_clients_are_recognized_on_dual_stack_sockets(self):
@@ -476,10 +476,10 @@ class TestNoPasswordAccess(WebCase):
         loopback = TestClient(self.app, base_url="http://127.0.0.1:28080", client=("::ffff:127.0.0.1", 50000))
         self.assertEqual(loopback.get("/api/config").status_code, 200)
         gateway = TestClient(self.app, base_url="http://127.0.0.1:28080", client=("::ffff:172.18.0.1", 50000))
-        with patch("reelay.web.auth._default_gateways", return_value=frozenset({"172.18.0.1"})):
+        with patch("media_inbox.web.auth._default_gateways", return_value=frozenset({"172.18.0.1"})):
             self.assertEqual(gateway.get("/api/config").status_code, 200)
         lan = TestClient(self.app, base_url="http://localhost:28080", client=("::ffff:192.168.1.20", 50000))
-        with patch("reelay.web.auth._default_gateways", return_value=frozenset({"172.18.0.1"})):
+        with patch("media_inbox.web.auth._default_gateways", return_value=frozenset({"172.18.0.1"})):
             self.assertEqual(lan.get("/api/config").status_code, 403)
 
     def test_lan_device_forging_a_local_host_is_refused(self):
@@ -487,7 +487,7 @@ class TestNoPasswordAccess(WebCase):
         for address in ("192.168.1.20", "10.0.0.8", "172.18.0.7"):
             with self.subTest(address=address):
                 lan = TestClient(self.app, base_url="http://localhost:28080", client=(address, 50000))
-                with patch("reelay.web.auth._default_gateways", return_value=frozenset({"172.18.0.1"})):
+                with patch("media_inbox.web.auth._default_gateways", return_value=frozenset({"172.18.0.1"})):
                     self.assertEqual(lan.get("/api/config").status_code, 403)
                     self.assertEqual(lan.get("/api/auth/status").json()["authenticated"], False)
                     response = lan.put("/api/settings/secrets", json={"changes": {"mcp_token": "x" * 32}})
@@ -498,18 +498,18 @@ class TestNoPasswordAccess(WebCase):
         self.assertEqual(lan.get("/api/auth/status").json()["setup_blocked"], None)
 
     def test_default_gateways_parse_the_kernel_route_table_only_in_docker(self):
-        from reelay.web import auth
+        from media_inbox.web import auth
         table = ("Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n"
                  "eth0\t00000000\t010012AC\t0003\t0\t0\t0\t00000000\t0\t0\t0\n"
                  "eth0\t000012AC\t00000000\t0001\t0\t0\t0\tFFFF0000\t0\t0\t0\n")
         auth._default_gateways.cache_clear()
         try:
-            with patch("reelay.web.auth.versions.in_docker", return_value=False), \
-                    patch("reelay.web.auth.Path.read_text", return_value=table):
+            with patch("media_inbox.web.auth.versions.in_docker", return_value=False), \
+                    patch("media_inbox.web.auth.Path.read_text", return_value=table):
                 self.assertEqual(auth._default_gateways(), frozenset())  # 宿主机默认网关是路由器，不能当成本机
             auth._default_gateways.cache_clear()
-            with patch("reelay.web.auth.versions.in_docker", return_value=True), \
-                    patch("reelay.web.auth.Path.read_text", return_value=table):
+            with patch("media_inbox.web.auth.versions.in_docker", return_value=True), \
+                    patch("media_inbox.web.auth.Path.read_text", return_value=table):
                 self.assertEqual(auth._default_gateways(), frozenset({"172.18.0.1"}))
         finally:
             auth._default_gateways.cache_clear()
@@ -549,7 +549,7 @@ class TestFirstRunSetup(WebCase):
 
     def test_setup_is_refused_from_public_addresses_and_domain_names(self):
         for visitor, reason in ((self.visitor(client="8.8.8.8"), "局域网"),
-                                (self.visitor(host="reelay.example.com"), "IP 地址")):
+                                (self.visitor(host="media-inbox.example.com"), "IP 地址")):
             with self.subTest(reason=reason):
                 self.assertIn(reason, visitor.get("/api/auth/status").json()["setup_blocked"])
                 response = visitor.post("/api/auth/setup", json={"password": "a-long-password"})

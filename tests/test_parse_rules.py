@@ -7,12 +7,12 @@ import types
 import unittest
 from unittest.mock import patch
 
-from reelay.core import parse_rules
-from reelay.core.config import normalize_config
-from reelay.core.parse_rules import parse_115_url, regex_fields
-from reelay.core.service import ConflictError
-from reelay.main import _serve_fetch
-from reelay.providers.parser import _regex_parse
+from media_inbox.core import parse_rules
+from media_inbox.core.config import normalize_config
+from media_inbox.core.parse_rules import parse_115_url, regex_fields
+from media_inbox.core.service import ConflictError
+from media_inbox.main import _serve_fetch
+from media_inbox.providers.parser import _regex_parse
 
 from tests.fakes import FakeAI, SHARE, ServiceCase, message, ingest
 
@@ -111,7 +111,7 @@ class TestGenericRules(unittest.TestCase):
 
 class TestParser115Url(unittest.TestCase):
     def test_extract_share_and_code(self):
-        from reelay.core.parse_rules import parse_115_url
+        from media_inbox.core.parse_rules import parse_115_url
         url, code, pwd = parse_115_url(
             "链接 https://115.com/s/swabc123?password=x1y2 访问码：x1y2",
             ["https://115.com/s/swabc123?password=x1y2"],
@@ -120,7 +120,7 @@ class TestParser115Url(unittest.TestCase):
         self.assertEqual(pwd, "x1y2")
 
     def test_no_115_returns_none(self):
-        from reelay.core.parse_rules import parse_115_url
+        from media_inbox.core.parse_rules import parse_115_url
         url, code, pwd = parse_115_url("普通文本 http://example.com", ["http://example.com"])
         self.assertIsNone(code)
 

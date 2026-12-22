@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import unittest
 
-from reelay.core import release
-from reelay.core.validation import validate_resource
-from reelay.providers.parser import LLMParser
+from media_inbox.core import release
+from media_inbox.core.validation import validate_resource
+from media_inbox.providers.parser import LLMParser
 
 from tests.fakes import FakeAI, SHARE, media, message
 
