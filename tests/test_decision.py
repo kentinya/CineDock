@@ -4,9 +4,9 @@ from __future__ import annotations
 import asyncio
 import unittest
 
-from reelay.core.config import normalize_config
-from reelay.core.contracts import ApprovalMode, Decision, ParsedResource, PipelineContext, RawMessage
-from reelay.core.registry import discover
+from media_inbox.core.config import normalize_config
+from media_inbox.core.contracts import ApprovalMode, Decision, ParsedResource, PipelineContext, RawMessage
+from media_inbox.core.registry import discover
 
 
 class TestDecision(unittest.TestCase):
@@ -35,8 +35,8 @@ class TestDecision(unittest.TestCase):
     def test_missing_link_text_follows_the_storage_not_its_name(self):
         """缺链接时的说明：存储自己提取链接（extract_links）时是「可用分享链接」，否则是内置规则认的 115 与电驴链接；
         不按存储名写死，新加的存储不用改这里。"""
-        from reelay.core import runtime
-        from reelay.core.registry import Registry
+        from media_inbox.core import runtime
+        from media_inbox.core.registry import Registry
 
         class Custom:
             name = "p115"  # 名字与内置的一样也不影响：只看是否自带提取规则

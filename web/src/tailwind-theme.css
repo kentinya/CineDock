@@ -269,7 +269,6 @@ html[data-glass="off"] .app-backdrop {
   --animate-frame-next: frame-next 0.22s var(--ease-out-strong) backwards;
   --animate-frame-prev: frame-prev 0.22s var(--ease-out-strong) backwards;
   --animate-frame-approve: frame-approve 0.26s var(--ease-out-strong) backwards;
-  --animate-reel-dock: reel-dock 0.9s var(--ease-out-strong) backwards;
   --animate-popover-in: popover-in 0.19s var(--ease-out-strong) backwards;
 
   @keyframes shimmer {
@@ -292,12 +291,6 @@ html[data-glass="off"] .app-backdrop {
   @keyframes frame-approve {
     from { opacity: 0.25; transform: translateX(14px); }
     to { opacity: 1; transform: none; }
-  }
-  /* 批准转存后任务入轨：从上方滑入接力轨并轻闪一道青蓝脉冲后回落 */
-  @keyframes reel-dock {
-    0% { opacity: 0; transform: translateY(-8px); background-color: color-mix(in srgb, var(--info) 22%, transparent); }
-    35% { opacity: 1; transform: none; background-color: color-mix(in srgb, var(--info) 16%, transparent); }
-    100% { opacity: 1; transform: none; background-color: transparent; }
   }
   @keyframes popover-in {
     from { opacity: 0; transform: translateY(-5px) scale(0.97); }

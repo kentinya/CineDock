@@ -6,13 +6,13 @@ import re
 import time
 import unittest
 
-from reelay.core.config import normalize_config
-from reelay.core.contracts import ParsedResource, TaskState
-from reelay.core.pipeline import Pipeline
-from reelay.core.registry import discover
-from reelay.core.store.base import _dump_ctx
-from reelay.core.worker import Worker
-from reelay.providers.storage.selection import ShareStorage
+from media_inbox.core.config import normalize_config
+from media_inbox.core.contracts import ParsedResource, TaskState
+from media_inbox.core.pipeline import Pipeline
+from media_inbox.core.registry import discover
+from media_inbox.core.store.base import _dump_ctx
+from media_inbox.core.worker import Worker
+from media_inbox.providers.storage.selection import ShareStorage
 
 from tests.fakes import PipelineCase, WebCase, message, ingest
 
@@ -123,7 +123,7 @@ class FakeCloudDriveStorage(ShareStorage):
                 "next_offset": None, "total_entries": len(dirs), "via": "api"}
 
     async def prepare(self, ctx) -> dict:
-        stage = self.drive.mkdir(ctx.save_dir_cid, f".reelay-{ctx.task_id}")
+        stage = self.drive.mkdir(ctx.save_dir_cid, f".media-inbox-{ctx.task_id}")
         selection = await self.select(ctx, [
             {"id": "remote_1", "name": "Show.2026.S01E01.1080p.mkv", "size": 2048, "sha1": None, "is_dir": False},
         ])
@@ -252,7 +252,7 @@ class TestMultiStorageDecoupling(PipelineCase):
         self.assertEqual(ctx.state, TaskState.DONE)
         names = [item["name"] for item in storage.drive.items.values() if not item["is_dir"]]
         self.assertEqual(names, ["Show.2026.S01E01.1080p.mkv"])
-        self.assertTrue(any(item["name"].startswith(".reelay-") for item in storage.drive.items.values()))
+        self.assertTrue(any(item["name"].startswith(".media-inbox-") for item in storage.drive.items.values()))
 
         # Worker 探活与风控冷却使用 CloudX 自己的键与文案
         worker = Worker(pipeline, self.store)
@@ -275,8 +275,8 @@ class TestMultiStorageDecoupling(PipelineCase):
 
 class TestMultiStorageWebBrowse(WebCase):
     def test_storage_dirs_supports_string_cid_for_custom_provider(self):
-        from reelay.core import runtime
-        from reelay.core.config import write_config
+        from media_inbox.core import runtime
+        from media_inbox.core.config import write_config
         seen = []
 
         class Recording(FakeCloudDriveStorage):
@@ -314,8 +314,8 @@ class TestProviderRoutes(unittest.TestCase):
         from fastapi import APIRouter, FastAPI
         from starlette.testclient import TestClient
 
-        from reelay.core.registry import Registry
-        from reelay.web.app import mount_provider_routes
+        from media_inbox.core.registry import Registry
+        from media_inbox.web.app import mount_provider_routes
 
         class WithRoutes(FakeCloudDriveStorage):
             @staticmethod
@@ -339,8 +339,8 @@ class TestProviderRoutes(unittest.TestCase):
         """守卫中间件只拦截 /api/*，Provider 声明的非 /api/ 路径必须被拒绝，不能绕过登录鉴权。"""
         from fastapi import APIRouter, FastAPI
 
-        from reelay.core.registry import Registry
-        from reelay.web.app import mount_provider_routes
+        from media_inbox.core.registry import Registry
+        from media_inbox.web.app import mount_provider_routes
 
         class BadRoutes(FakeCloudDriveStorage):
             @staticmethod
@@ -359,8 +359,8 @@ class TestProviderRoutes(unittest.TestCase):
             mount_provider_routes(FastAPI(), registry, "svc")
 
     def test_the_115_routes_come_from_its_provider(self):
-        from reelay.providers.storage.auth115 import CredentialStore
-        from reelay.providers.storage.p115 import P115Storage
+        from media_inbox.providers.storage.auth115 import CredentialStore
+        from media_inbox.providers.storage.p115 import P115Storage
         api = P115Storage(auth=CredentialStore(None)).web_router(type("Service", (), {"services": None})())
         paths = {route.path for route in api.routes}
         self.assertIn("/api/auth115/status", paths)

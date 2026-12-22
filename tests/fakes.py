@@ -15,13 +15,13 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from reelay.core import paths, secret_store, tmdb
-from reelay.core.config import normalize_config
-from reelay.core.contracts import ParsedResource, PipelineContext, RawMessage, TaskState
-from reelay.core.pipeline import Pipeline
-from reelay.core.registry import Registry, discover
-from reelay.core.service import ManagementService
-from reelay.core.store import Store
+from media_inbox.core import paths, secret_store, tmdb
+from media_inbox.core.config import normalize_config
+from media_inbox.core.contracts import ParsedResource, PipelineContext, RawMessage, TaskState
+from media_inbox.core.pipeline import Pipeline
+from media_inbox.core.registry import Registry, discover
+from media_inbox.core.service import ManagementService
+from media_inbox.core.store import Store
 
 try:
     from fastapi.testclient import TestClient
@@ -99,7 +99,7 @@ async def deliver_once(pipeline) -> None:
 
 async def deliver_all(pipeline) -> None:
     """把当前到期的投递都送完：走 Worker 的投递循环（停止后 drain），与生产路径一致；退避中的留待下次。"""
-    from reelay.core.worker import Worker
+    from media_inbox.core.worker import Worker
     worker = Worker(pipeline, pipeline.store)
     worker._stop.set()
     await worker._dispatch(drain=True)
@@ -134,7 +134,7 @@ class _Isolated:
         env = patch.dict(os.environ, {}, clear=True)
         env.start()
         self.addCleanup(env.stop)
-        for patcher in (patch("reelay.core.ai.RETRY_DELAY", 0), patch.object(tmdb, "details", return_value={})):
+        for patcher in (patch("media_inbox.core.ai.RETRY_DELAY", 0), patch.object(tmdb, "details", return_value={})):
             patcher.start()
             self.addCleanup(patcher.stop)
         temp = tempfile.TemporaryDirectory()
@@ -195,7 +195,7 @@ class WebCase(unittest.TestCase):
     ROOT_PATH = ""
 
     def setUp(self):
-        from reelay.web import create_app
+        from media_inbox.web import create_app
         env = patch.dict(os.environ, {}, clear=True)
         env.start()
         self.addCleanup(env.stop)

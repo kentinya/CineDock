@@ -15,7 +15,7 @@ class TestEntrypoints(unittest.TestCase):
     """启动顺序：先写出默认配置（首次启动），再按数据目录加载密钥与凭证。"""
 
     def test_open_service_writes_default_config_before_using_data_dir(self):
-        from reelay.core import bootstrap, paths
+        from media_inbox.core import bootstrap, paths
         calls = []
         with tempfile.TemporaryDirectory() as root:
             data = Path(root)
@@ -30,9 +30,9 @@ class TestEntrypoints(unittest.TestCase):
             import uvicorn  # noqa: F401
         except ImportError:  # pragma: no cover
             self.skipTest("未安装 web 可选依赖")
-        from reelay import web
-        from reelay.core import paths
-        from reelay.web import app as web_app
+        from media_inbox import web
+        from media_inbox.core import paths
+        from media_inbox.web import app as web_app
         configs = []
 
         def fake_run(server):
@@ -40,9 +40,9 @@ class TestEntrypoints(unittest.TestCase):
             server.started = True
 
         with tempfile.TemporaryDirectory() as root:
-            Path(root, ".env").write_text("REELAY_WEB_HOST=0.0.0.0\nREELAY_WEB_PORT=28181\n"
-                                          "REELAY_FORWARDED_ALLOW_IPS=172.18.0.1\n", encoding="utf-8")
-            # 不接管根日志器：否则测试进程的日志会写进项目真实的 data/reelay.log
+            Path(root, ".env").write_text("MEDIA_INBOX_WEB_HOST=0.0.0.0\nMEDIA_INBOX_WEB_PORT=28181\n"
+                                          "MEDIA_INBOX_FORWARDED_ALLOW_IPS=172.18.0.1\n", encoding="utf-8")
+            # 不接管根日志器：否则测试进程的日志会写进项目真实的 data/media_inbox.log
             with patch.dict(os.environ, {}, clear=True), patch.object(paths, "ENV_FILE", Path(root) / ".env"), \
                     patch.object(web_app.logsetup, "setup") as setup, patch("uvicorn.Server.run", fake_run):
                 web.main()
@@ -60,7 +60,7 @@ class TestMainProcess(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(env.stop)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        from reelay.core import paths, secret_store
+        from media_inbox.core import paths, secret_store
         previous_dir, previous_secrets = paths.configured_data_dir(), secret_store.current()
 
         def restore_paths() -> None:
@@ -68,11 +68,11 @@ class TestMainProcess(unittest.IsolatedAsyncioTestCase):
             secret_store.use(previous_secrets)
 
         self.addCleanup(restore_paths)
-        from reelay.core.bootstrap import open_service
+        from media_inbox.core.bootstrap import open_service
         self.service = open_service(temp.name)
 
     async def run_live(self, *, source=None):
-        from reelay import main as entry
+        from media_inbox import main as entry
 
         class IdleWorker:
             def __init__(self, *args, **kwargs):
@@ -111,7 +111,7 @@ class TestMainProcess(unittest.IsolatedAsyncioTestCase):
 
 class TestDryRun(unittest.IsolatedAsyncioTestCase):
     async def test_dry_run_passes_its_smoke_check(self):
-        from reelay import main as entry
+        from media_inbox import main as entry
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             self.assertEqual(await entry._run_dry(), 0)

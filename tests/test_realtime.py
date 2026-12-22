@@ -6,10 +6,10 @@ import time
 import unittest
 import unittest.mock
 
-from reelay.core.contracts import TaskState
-from reelay.core.store import Store
-from reelay.web import realtime
-from reelay.web.realtime import EventBus, close_all_streams, event_stream
+from media_inbox.core.contracts import TaskState
+from media_inbox.core.store import Store
+from media_inbox.web import realtime
+from media_inbox.web.realtime import EventBus, close_all_streams, event_stream
 
 from tests.fakes import message
 
@@ -127,7 +127,7 @@ class TestWatcher(RealtimeCase):
             with unittest.mock.patch.object(self.store, "counts_by_state", side_effect=[RuntimeError("busy"), {}]):
                 queue = self.bus.subscribe()
                 self.bus.start()
-                with self.assertLogs("reelay.web.events", "WARNING"):
+                with self.assertLogs("media_inbox.web.events", "WARNING"):
                     await asyncio.sleep(0.05)
                 self.assertIn('"type":"state"', await asyncio.wait_for(queue.get(), 1))
             await self.bus.stop()

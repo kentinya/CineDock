@@ -12,13 +12,11 @@ services:
         required: false
     volumes:
       # 数据库、配置、密钥、会话、115 凭证与日志都在这个数据卷里
-      - reelay-data:/app/data
+      - media-inbox-data:/app/data
       # 外部扩展（只读）
       - ./deploy/plugins:/app/data/plugins:ro
-      # 可选：启用「本地影视库索引」插件时，只读挂载本地实体盘或 STRM 目录（切勿挂网盘 FUSE 目录）
-      # - /path/to/media:/media:ro
     healthcheck:
-      test: ["CMD", "python", "-m", "reelay.core.health", "worker"]
+      test: ["CMD", "python", "-m", "media_inbox.core.health", "worker"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -30,23 +28,21 @@ services:
     pull_policy: never
     build: .
     init: true
-    command: ["python", "-m", "reelay.web"]
+    command: ["python", "-m", "media_inbox.web"]
     restart: unless-stopped
     env_file:
       - path: .env
         required: false
     environment:
-      REELAY_WEB_HOST: 0.0.0.0
-      REELAY_WEB_PORT: "28080"
+      MEDIA_INBOX_WEB_HOST: 0.0.0.0
+      MEDIA_INBOX_WEB_PORT: "28080"
     volumes:
-      - reelay-data:/app/data
+      - media-inbox-data:/app/data
       - ./deploy/plugins:/app/data/plugins:ro
-      # 可选：与 worker 保持一致，供管理台「立即扫描」与本地刮削海报展示
-      # - /path/to/media:/media:ro
     ports:
       - "127.0.0.1:28080:28080"
     healthcheck:
-      test: ["CMD", "python", "-m", "reelay.core.health", "web"]
+      test: ["CMD", "python", "-m", "media_inbox.core.health", "web"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -54,4 +50,6 @@ services:
     stop_grace_period: 120s
 
 volumes:
-  reelay-data:
+  media-inbox-data:
+    name: ${MEDIA_INBOX_DATA_VOLUME:-${COMPOSE_PROJECT_NAME}_media-inbox-data}
+    external: ${MEDIA_INBOX_EXTERNAL_VOLUME:-false}

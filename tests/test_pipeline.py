@@ -12,18 +12,18 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from reelay.core import confidence, runtime, secret_store, tmdb
-from reelay.core.config import load_config, normalize_config
-from reelay.core.contracts import Decision, ParsedResource, PipelineContext, RawMessage, TaskState
-from reelay.core.health import check_worker
-from reelay.core.pipeline import Pipeline
-from reelay.core.registry import Registry, discover
-from reelay.core.service import ManagementService
-from reelay.core.store import Store
-from reelay.core.worker import Worker
-from reelay.providers.decision import DefaultDecision
-from reelay.providers.parser import LLMParser, RegexParser
-from reelay.providers.source import TelegramUserbotSource
+from media_inbox.core import confidence, runtime, secret_store, tmdb
+from media_inbox.core.config import load_config, normalize_config
+from media_inbox.core.contracts import Decision, ParsedResource, PipelineContext, RawMessage, TaskState
+from media_inbox.core.health import check_worker
+from media_inbox.core.pipeline import Pipeline
+from media_inbox.core.registry import Registry, discover
+from media_inbox.core.service import ManagementService
+from media_inbox.core.store import Store
+from media_inbox.core.worker import Worker
+from media_inbox.providers.decision import DefaultDecision
+from media_inbox.providers.parser import LLMParser, RegexParser
+from media_inbox.providers.source import TelegramUserbotSource
 
 from tests.fakes import APITimeoutError, FakeAI, PipelineCase, SHARE, deliver_all, deliver_once, ingest, media, message
 
@@ -245,7 +245,7 @@ class TestPipeline(unittest.IsolatedAsyncioTestCase):
         peer = self.store("health.db")
         self.assertTrue(check_worker(store.db_path))
         self.assertFalse(peer.health_status()["worker"]["stale"])
-        with patch("reelay.core.health.time.time", return_value=time.time() + 60):
+        with patch("media_inbox.core.health.time.time", return_value=time.time() + 60):
             self.assertFalse(check_worker(store.db_path))
             self.assertTrue(peer.health_status()["worker"]["stale"])
         store.heartbeat("worker", status="stopped")
@@ -271,17 +271,17 @@ class TestPipeline(unittest.IsolatedAsyncioTestCase):
         store.heartbeat("worker", status="running", stalled=None, monitor_stalled=True)
         self.assertFalse(check_worker(store.db_path))
         # 心跳过期仍优先判不健康（不因为 monitor_stalled 字段而误判）
-        with patch("reelay.core.health.time.time", return_value=time.time() + 60):
+        with patch("media_inbox.core.health.time.time", return_value=time.time() + 60):
             self.assertFalse(check_worker(store.db_path))
 
     def test_health_command_checks_the_process_running_in_the_container(self):
-        from reelay.core import health
-        for cmdline, role in ((b"/sbin/docker-init\0--\0python\0-m\0reelay.web\0", "web"),
-                              (b"python\0-m\0reelay.main\0", "worker"), (b"/usr/local/bin/reelay-web\0", "web"),
-                              (b"python\0-m\0reelay.webhooks\0", "worker"), (b"python\0/srv/reelay.web.bak/run.py\0", "worker")):
+        from media_inbox.core import health
+        for cmdline, role in ((b"/sbin/docker-init\0--\0python\0-m\0media_inbox.web\0", "web"),
+                              (b"python\0-m\0media_inbox.main\0", "worker"), (b"/usr/local/bin/media-inbox-115-web\0", "web"),
+                              (b"python\0-m\0media_inbox.webhooks\0", "worker"), (b"python\0/srv/media_inbox.web.bak/run.py\0", "worker")):
             with self.subTest(cmdline=cmdline):
                 self.assertEqual(health.detect_role(cmdline), role)
-        with patch("reelay.core.health.Path.read_bytes", side_effect=OSError):
+        with patch("media_inbox.core.health.Path.read_bytes", side_effect=OSError):
             self.assertEqual(health.detect_role(), "worker")
         with patch.object(health, "check_web", return_value=True) as web, \
                 patch.object(health, "check_worker", return_value=False) as worker:
@@ -292,32 +292,32 @@ class TestPipeline(unittest.IsolatedAsyncioTestCase):
         worker.assert_called_once()
 
     def test_web_health_uses_the_served_address_and_no_proxy(self):
-        from reelay.core import health
+        from media_inbox.core import health
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
         cases = (({}, "http://127.0.0.1:28080/api/health"),
-                 ({"REELAY_WEB_HOST": "0.0.0.0", "REELAY_WEB_PORT": "28181"}, "http://127.0.0.1:28181/api/health"),
-                 ({"REELAY_WEB_HOST": "192.168.1.5"}, "http://192.168.1.5:28080/api/health"),
-                 ({"REELAY_WEB_HOST": "::1", "REELAY_WEB_PORT": ""}, "http://[::1]:28080/api/health"),
-                 ({"REELAY_WEB_HOST": "", "REELAY_WEB_PORT": "abc"}, "http://127.0.0.1:28080/api/health"),
-                 ({"REELAY_WEB_HOST": "   "}, "http://127.0.0.1:28080/api/health"),
-                 ({"REELAY_WEB_HOST": "::"}, "http://[::1]:28080/api/health"))  # 只监听 IPv6 时 127.0.0.1 连不上
+                 ({"MEDIA_INBOX_WEB_HOST": "0.0.0.0", "MEDIA_INBOX_WEB_PORT": "28181"}, "http://127.0.0.1:28181/api/health"),
+                 ({"MEDIA_INBOX_WEB_HOST": "192.168.1.5"}, "http://192.168.1.5:28080/api/health"),
+                 ({"MEDIA_INBOX_WEB_HOST": "::1", "MEDIA_INBOX_WEB_PORT": ""}, "http://[::1]:28080/api/health"),
+                 ({"MEDIA_INBOX_WEB_HOST": "", "MEDIA_INBOX_WEB_PORT": "abc"}, "http://127.0.0.1:28080/api/health"),
+                 ({"MEDIA_INBOX_WEB_HOST": "   "}, "http://127.0.0.1:28080/api/health"),
+                 ({"MEDIA_INBOX_WEB_HOST": "::"}, "http://[::1]:28080/api/health"))  # 只监听 IPv6 时 127.0.0.1 连不上
         for env, url in cases:
             with self.subTest(env=env), patch.dict(os.environ, env, clear=True), \
-                    patch("reelay.core.paths.ENV_FILE", root / "missing.env"):
+                    patch("media_inbox.core.paths.ENV_FILE", root / "missing.env"):
                 self.assertEqual(health.web_url(), url)
         env_file = root / ".env"
-        env_file.write_text("REELAY_WEB_PORT=28282\n", encoding="utf-8")
-        with patch.dict(os.environ, {}, clear=True), patch("reelay.core.paths.ENV_FILE", env_file):
+        env_file.write_text("MEDIA_INBOX_WEB_PORT=28282\n", encoding="utf-8")
+        with patch.dict(os.environ, {}, clear=True), patch("media_inbox.core.paths.ENV_FILE", env_file):
             self.assertEqual(health.web_url(), "http://127.0.0.1:28282/api/health")  # 源码部署写在 .env 里
 
         # 管理服务启动时读同一份设置：留空用默认值，写错时报错退出（不悄悄换端口）
         for host in ("", "   "):  # 留空或只写了空白都按默认监听本机，不能变成监听所有网卡
-            with patch.dict(os.environ, {"REELAY_WEB_HOST": host, "REELAY_WEB_PORT": " "}, clear=True):
+            with patch.dict(os.environ, {"MEDIA_INBOX_WEB_HOST": host, "MEDIA_INBOX_WEB_PORT": " "}, clear=True):
                 self.assertEqual(health.listen_address(), ("127.0.0.1", 28080))
         for bad in ("abc", "0", "70000"):
-            with self.subTest(port=bad), patch.dict(os.environ, {"REELAY_WEB_PORT": bad}, clear=True):
+            with self.subTest(port=bad), patch.dict(os.environ, {"MEDIA_INBOX_WEB_PORT": bad}, clear=True):
                 with self.assertRaises(ValueError):
                     health.listen_address()
 
@@ -473,7 +473,7 @@ class TestPipeline(unittest.IsolatedAsyncioTestCase):
         rows = store.claim_deliveries()
         peer = self.store("leases.db")
         self.assertEqual(peer.claim_deliveries(), [])
-        with patch("reelay.core.store.outbox.time.time", return_value=time.time() + 70):
+        with patch("media_inbox.core.store.outbox.time.time", return_value=time.time() + 70):
             reclaimed = peer.claim_deliveries()
         self.assertEqual(reclaimed[0]["id"], rows[0]["id"])
 
@@ -498,7 +498,7 @@ class TestPipeline(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pipeline.store.delivery_counts(), {"done": 1, "skipped": 1})
 
     async def test_source_selection_and_targets_change_without_restarting_worker(self):
-        from reelay.main import _source_loop
+        from media_inbox.main import _source_loop
         class Source:
             def __init__(self, name):
                 self.name, self.targets, self.closed = name, [], False
@@ -539,7 +539,7 @@ class TestPipeline(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pipeline.store.health_status()["source"]["status"], "stopped")
 
     async def test_source_failure_health_is_not_overwritten_as_normal_shutdown(self):
-        from reelay.main import _source_loop
+        from media_inbox.main import _source_loop
         class Source:
             name = "bad"
             async def listen(self, emit):
@@ -656,7 +656,7 @@ class TestConfidence(PipelineCase):
         parser = LLMParser()
         parser._client = FakeAI(media(year=None))
         registry.add_provider("parser", parser)
-        from reelay.providers.decision import DefaultDecision
+        from media_inbox.providers.decision import DefaultDecision
         registry.add_provider("decision", DefaultDecision())
         pipeline = self.pipeline({"save_dirs": {"默认": "1"},
                                   "defaults": {"save_to": "默认", "approval_mode": "auto",
@@ -756,7 +756,7 @@ class TestManualDirectoryChoice(PipelineCase):
 
     def setUp(self):
         super().setUp()
-        from reelay.core.service import ManagementService
+        from media_inbox.core.service import ManagementService
         self.registry = discover()
         self.pl = self.pipeline(self.CFG, self.registry)
         self.service = ManagementService(self.store, self.pl, config_path=str(self.root / "config.yaml"))
@@ -904,7 +904,7 @@ class TestRefreshMetadataAfterTmdbConfigured(PipelineCase):
         ctx.meta["tmdb"] = {"matched": False}  # 查询过但没有可信匹配
         ctx.parsed.raw_fields["tmdbid"] = 1
         self.store.save_task(ctx)
-        from reelay.core.service import ManagementService
+        from media_inbox.core.service import ManagementService
         service = ManagementService(self.store, self.pl, config_path=str(self.root / "c.yaml"))
         with patch.object(tmdb, "best_match", return_value=(self.HIT, [self.HIT])) as match:
             await service.correct_parsed(task_id, {"title": "美人余"})
@@ -989,7 +989,7 @@ class TestConfigReload(PipelineCase):
 
     def test_unchanged_file_is_not_parsed_again(self):
         self.assertFalse(self.peer.reload_config())
-        with patch("reelay.core.pipeline.config.load_config") as load:
+        with patch("media_inbox.core.pipeline.config.load_config") as load:
             self.assertFalse(self.peer.reload_config())
         load.assert_not_called()
 

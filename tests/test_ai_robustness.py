@@ -4,8 +4,8 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from reelay.core import ai
-from reelay.core.ai import AIError, _backoff_seconds, _retry_after_seconds, complete_json, request
+from media_inbox.core import ai
+from media_inbox.core.ai import AIError, _backoff_seconds, _retry_after_seconds, complete_json, request
 
 
 class _Headers(dict):

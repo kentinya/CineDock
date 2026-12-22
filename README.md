@@ -4,13 +4,22 @@
 
 例如，Jellyfin 有第 1～6 集，本程序已存第 7 集。Telegram 发来第 8 集，RSS 同时推送第 1～8 集合集，程序只转存第 8 集一次。
 
-**文件位置**　沿用 Reelay 的 115 任务目录机制，文件保存在 `指定目录/.reelay-<任务ID>/原文件名`。每次任务使用独立目录，便于请求超时后只读核验。部分客户端可能隐藏点号开头的目录。
+**文件位置**　文件保存在 `指定目录/.media-inbox-<任务ID>/原文件名`。每次任务使用独立目录，便于请求超时后只读核验。部分客户端可能隐藏点号开头的目录。
 
 ## 来源与许可
 
-本项目直接复用 [Derrors/Reelay 1.7.2](https://github.com/Derrors/reelay/tree/7c0e93be315d3e2d109cd31d1680a1d17b168902) 的后端、管理台、网盘客户端和测试，保留原作者 Derrors 的 [MIT 许可及版权声明](LICENSE)。本仓库独立维护，已移除原项目的更新检查与升级入口，使用本地源码构建。为减少改动，保留 `reelay` 包名、原有命令和部分界面名称。
+本项目直接复用 [Derrors/Reelay 1.7.2](https://github.com/Derrors/reelay/tree/7c0e93be315d3e2d109cd31d1680a1d17b168902) 的后端、管理台、网盘客户端和测试，保留原作者 Derrors 的 [MIT 许可及版权声明](LICENSE)。本仓库独立维护，已移除原项目的更新检查与升级入口，使用本地源码构建。
 
 新增 RSS/Atom、Jellyfin 只读查重和电影跨来源去重。实现与限制见[首版说明](docs/plan.md)。已做离线回归，真实账号和网盘写入仍待联调。
+
+## 从改名前的版本升级
+
+首次安装可跳过本节。新版使用 `media_inbox.db`。如果直接连接空卷或未迁移数据库，程序会新建空库，无法根据旧记录去重。
+
+1. 停止 Web 和 Worker，备份完整的 `data/` 或 Docker 数据卷。使用 Compose 时先记下挂载到 `/app/data` 的旧卷实际名称，保留该卷。
+2. 对照 [.env.example](.env.example) 更新 Web 和代理变量的前缀为 `MEDIA_INBOX_`。复用旧卷时在 `.env` 设置 `MEDIA_INBOX_DATA_VOLUME` 为旧卷实际名称，同时设置 `MEDIA_INBOX_EXTERNAL_VOLUME=true`。本地运行可继续使用原数据目录。
+3. 在停机状态下将数据目录中原来的任务数据库改名为 `media_inbox.db`。如有同名的 `-wal`、`-shm` 或 `-journal` 文件，保留后缀一起改名。如果新库已存在，请先核对两份数据，避免覆盖。
+4. 重新构建并先启动管理台，用原密码重新登录，核对历史任务和 115 目录后再启动 Worker。网盘上的旧任务目录保留原名。
 
 ## 首次运行
 
@@ -27,7 +36,7 @@
 5. 使用 Telegram 时，先登录个人账号。只用 RSS 时跳过登录命令，直接启动后台。两个容器共用本地构建的镜像和数据卷。
 
    ```sh
-   docker compose run --rm --no-deps -it worker python -m reelay.login
+   docker compose run --rm --no-deps -it worker python -m media_inbox.login
    docker compose up -d --no-build worker
    ```
 
@@ -39,13 +48,13 @@
 - 115 接受请求后若未立即落盘，程序会复查进度并读回文件。已成功的离线下载会清理对应的 115 下载任务记录，网盘文件保留。只有在管理台主动确认「放弃并删除」才会删除未完成任务的目录和其中的文件。
 - 修改环境变量后重新创建容器。配置示例见 [config.example.yaml](config.example.yaml)。请只处理自己有权保存的内容。
 
-## 离线验证## 离线验证
+## 离线验证
 
 使用 Python 3.12、Node.js 22 以上。在已激活的独立虚拟环境运行以下命令。模拟运行使用内存网盘和模拟审批，不访问真实账号。
 
 ```sh
 python -m pip install -c constraints.txt -e '.[all,dev]'
-python -m reelay.main --dry-run
+media-inbox-115 --dry-run
 python -m unittest discover -s tests
 cd web
 npm ci

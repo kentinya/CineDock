@@ -8,12 +8,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from reelay.core import ai, cooldown, proxy, telegram, worker as worker_module
-from reelay.core.contracts import ParsedResource, PipelineContext, TaskState, trail_message
-from reelay.core.parse_rules import keyword_filter_reason
-from reelay.core.registry import Registry
-from reelay.core.store import Store, _dump_ctx, migrations
-from reelay.core.worker import Worker
+from media_inbox.core import ai, cooldown, proxy, telegram, worker as worker_module
+from media_inbox.core.contracts import ParsedResource, PipelineContext, TaskState, trail_message
+from media_inbox.core.parse_rules import keyword_filter_reason
+from media_inbox.core.registry import Registry
+from media_inbox.core.store import Store, _dump_ctx, migrations
+from media_inbox.core.worker import Worker
 
 from tests.fakes import PipelineCase, ServiceCase, deliver_all, message
 
@@ -248,7 +248,7 @@ class TestStoreMaintenance(PipelineCase):
         import subprocess
         import sys
         script = ("import sys, time\n"
-                  "from reelay.core.store import Store\n"
+                  "from media_inbox.core.store import Store\n"
                   "start = float(sys.argv[2])\n"
                   "while time.time() < start: pass\n"
                   "Store(sys.argv[1]).close()\n")
@@ -292,7 +292,7 @@ class TestStoreMaintenance(PipelineCase):
             opened.append(real_connect(*args, **kwargs))
             return opened[-1]
 
-        with patch("reelay.core.store.base.sqlite3.connect", connect), self.assertRaises(RuntimeError):
+        with patch("media_inbox.core.store.base.sqlite3.connect", connect), self.assertRaises(RuntimeError):
             Store(path)
         with self.assertRaises(sqlite3.ProgrammingError):  # 已关闭
             opened[0].execute("SELECT 1")
@@ -467,7 +467,7 @@ class TestSmallHelpers(unittest.TestCase):
         self.assertEqual(trail_message("管理端批准转存"), "管理端批准转存")
 
     def test_sizes_just_under_a_gigabyte_are_not_shown_as_1024_mb(self):
-        from reelay.core.media import size_text
+        from media_inbox.core.media import size_text
         self.assertEqual(size_text(650 * 1024 ** 2), "650 MB")
         self.assertEqual(size_text(1073500000), "1.0 GB")  # 1023.77 MB 四舍五入后就是 1 GB
         self.assertEqual(size_text(int(2.6 * 1024 ** 3)), "2.6 GB")

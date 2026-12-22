@@ -2,17 +2,17 @@
 
 ## 直接复用的部分
 
-[Reelay 1.7.2](https://github.com/Derrors/reelay/tree/7c0e93be315d3e2d109cd31d1680a1d17b168902) 提供 Telegram 登录、监听与补拉、识别和 TMDB 匹配、分享文件筛选、剧集去重、SQLite 任务与重试、115 登录、分享接收、ed2k 离线下载和结果核验、Web 管理台、Docker 构建和自动化测试。源码快照和本地改动分别提交，便于核对改动范围。原作者的 [MIT 声明](../LICENSE) 随仓库及镜像保留。
+[原项目](../README.md#来源与许可)提供 Telegram 登录、监听与补拉、识别和 TMDB 匹配、分享文件筛选、剧集去重、SQLite 任务与重试、115 登录、分享接收、ed2k 离线下载和结果核验、Web 管理台、Docker 构建和自动化测试。源码快照和本地改动分别提交，便于核对改动范围。原作者的 [MIT 声明](../LICENSE) 随仓库及镜像保留。
 
 ## 本地改动
 
 | 代码 | 行为 |
 |---|---|
-| [RSS 入口](../reelay/providers/rss.py) | 轮询 RSS 和 Atom，将标题、正文与链接交给原有消息入口。首轮记录基线，按条目标识和内容识别更新。只识别条目中给出的 115 分享和 ed2k 链接，不抓取一般详情页 |
-| [Jellyfin 插件](../reelay/plugins/jellyfin.py) | 只读分页查询电影、剧及集，关联剧的 TMDB ID、季号和集号。排除虚拟集与占位项。完整成功后才替换快照，失败后 60 秒重试。超过 30 分钟的旧快照不再用于自动转存 |
-| [识别与决策](../reelay/core/pipeline/ingest.py) | 自动放行需要 115 分享或完整 ed2k 链接、TMDB 可信匹配和来源规则通过。Jellyfin 作为外部库存参与判断，已有电影跳过，剧集按实际清单剔除已有集数 |
-| [转存](../reelay/core/pipeline/transfer.py) 与 [去重记录](../reelay/core/store/dedup.py) | 新增电影 TMDB 占位和成功记录。同一目标目录内，Telegram 与 RSS 共享去重键。保留分享清单、执行前复查、超时读回与恢复。只在核验通过后提交完成状态并释放占位 |
-| [默认配置](../reelay/core/config.py) | 新安装开启 Jellyfin、规则识别和自动接收。可按来源改用 AI 识别。旧版仅限追剧订阅或 AI 偏好决策的配置会退回人工确认，避免扩大自动转存范围 |
+| [RSS 入口](../media_inbox/providers/rss.py) | 轮询 RSS 和 Atom，将标题、正文与链接交给原有消息入口。首轮记录基线，按条目标识和内容识别更新。只识别条目中给出的 115 分享和 ed2k 链接，不抓取一般详情页 |
+| [Jellyfin 插件](../media_inbox/plugins/jellyfin.py) | 只读分页查询电影、剧及集，关联剧的 TMDB ID、季号和集号。排除虚拟集与占位项。完整成功后才替换快照，失败后 60 秒重试。超过 30 分钟的旧快照不再用于自动转存 |
+| [识别与决策](../media_inbox/core/pipeline/ingest.py) | 自动放行需要 115 分享或完整 ed2k 链接、TMDB 可信匹配和来源规则通过。Jellyfin 作为外部库存参与判断，已有电影跳过，剧集按实际清单剔除已有集数 |
+| [转存](../media_inbox/core/pipeline/transfer.py) 与 [去重记录](../media_inbox/core/store/dedup.py) | 新增电影 TMDB 占位和成功记录。同一目标目录内，Telegram 与 RSS 共享去重键。保留分享清单、执行前复查、超时读回与恢复。只在核验通过后提交完成状态并释放占位 |
+| [默认配置](../media_inbox/core/config.py) | 新安装开启 Jellyfin、规则识别和自动接收。可按来源改用 AI 识别。旧版仅限追剧订阅或 AI 偏好决策的配置会退回人工确认，避免扩大自动转存范围 |
 
 ## 边界
 
