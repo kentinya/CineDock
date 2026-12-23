@@ -5,8 +5,10 @@ import hashlib
 import logging
 import os
 import time
+from urllib.parse import quote
 from uuid import uuid4
 
+from .. import __version__
 from ..core import runtime, secret_store, works
 from ..core.registry import register
 
@@ -21,6 +23,14 @@ def connection():
     libraries = [v.strip() for v in raw_libraries.split(",") if v.strip()]
     fingerprint = hashlib.sha256("\0".join([url, key, *libraries]).encode()).hexdigest()
     return url, key, libraries, fingerprint
+
+
+def auth_headers(key: str) -> dict[str, str]:
+    # 新版 Jellyfin 可关闭旧的 X-Emby-Token 认证。密钥只放在标准认证头里。
+    return {"Authorization": (
+        'MediaBrowser Client="CineDock", Device="CineDock", DeviceId="cinedock", '
+        f'Version="{__version__}", Token="{quote(key, safe="")}"'
+    )}
 
 
 def inventory(items):
@@ -106,14 +116,27 @@ class Jellyfin:
         try:
             if not url or not key:
                 raise ValueError("未配置 Jellyfin")
-            async with httpx2.AsyncClient(headers={"X-Emby-Token": key}, timeout=15, trust_env=False) as client:
+            async with httpx2.AsyncClient(headers=auth_headers(key), timeout=15, trust_env=False,
+                                          follow_redirects=False) as client:
                 data = await read_library(client, url, libraries)
             state.set("inventory", {**data, "fingerprint": fingerprint, "version": uuid4().hex,
                                     "scanned_at": time.time()})
+            log.info("Jellyfin 同步成功，电影 %d 部，剧集 %d 集", len(data["movies"]),
+                     sum(len(row["episodes"]) for row in data["series"]))
             delay = 600
         except Exception as exc:
             state.delete("inventory")
-            log.warning("Jellyfin 同步失败，暂停自动转存 (%s)", type(exc).__name__)
+            # 仅记录状态码与固定提示，避免把请求或服务器返回的敏感信息写入日志。
+            if not url or not key:
+                reason = "请在设置中填写服务器地址和 API Key"
+            elif isinstance(exc, httpx2.HTTPStatusError):
+                code = exc.response.status_code
+                reason = f"HTTP {code}"
+                if code in (401, 403):
+                    reason += "，请检查 API Key、访问权限和反向代理的 Authorization 转发"
+            else:
+                reason = type(exc).__name__
+            log.warning("Jellyfin 同步失败，暂停自动转存，60 秒后重试（%s）", reason)
             delay = 60
         state.set("last", {"fingerprint": fingerprint, "time": time.time(), "delay": delay})
 
