@@ -72,7 +72,7 @@ function SourceCard({ index, source, defaults, aliases, catalog, collapsible, ex
         toast.error('没有读到带消息 ID 的历史消息，请先确认 Telegram 已连接');
         return;
       }
-      const preview = messages.slice(0, 5).map((m, i) => ({
+      const preview = messages.map((m, i) => ({
         label: `第 ${i + 1} 条`,
         value: (m.text.split(/\r?\n/).find(Boolean) ?? '（无正文）').slice(0, 100),
       }));
