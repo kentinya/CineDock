@@ -32,6 +32,18 @@ class TestManagementApi(WebCase):
         self.assertIn("save_dirs", response.json()["config"])
         self.assertNotIn("CINEDOCK_115_COOKIES", response.text)
 
+    def test_history_transfer_enqueues_messages_and_deduplicates(self):
+        payload = {"bot": "@bot", "messages": [{
+            "text": "示例电影 (2026) 1080p https://115.com/s/test",
+            "urls": ["https://115.com/s/test"], "msg_id": "77", "source": "@bot",
+        }]}
+        response = self.client.post('/api/sources/history-transfer', json=payload)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"accepted": 1, "duplicate": 0})
+        response = self.client.post('/api/sources/history-transfer', json=payload)
+        self.assertEqual(response.json(), {"accepted": 0, "duplicate": 1})
+        self.assertEqual(self.app.state.store.source_messages('@bot', 1)[0]['msg_id'], '77')
+
     def test_logs_can_be_cleared(self):
         root = self.root
         (root / "cinedock.log").write_text("2026-10-23 10:00:00 INFO cinedock | 一行\n", encoding="utf-8")

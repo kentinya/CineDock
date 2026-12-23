@@ -30,7 +30,8 @@ class SourceRepository(Database):
             text = (raw.get("text") or "").strip()
             if text and text not in seen:
                 seen.add(text)
-                out.append({"text": text, "urls": raw.get("urls") or []})
+                out.append({"text": text, "urls": raw.get("urls") or [], "msg_id": str(raw.get("msg_id") or ""),
+                            "source": raw.get("source") or source})
             if len(out) >= limit:
                 break
         return out

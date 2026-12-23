@@ -11,7 +11,7 @@ from typing import Any
 
 from .. import ai, link_text
 from ..config import merge_config, normalize_config, source_bots, without_sources
-from ..contracts import PipelineContext
+from ..contracts import PipelineContext, RawMessage
 from .base import ConflictError, ServiceBase
 
 log = logging.getLogger("cinedock.service")
@@ -88,6 +88,34 @@ class SourceMixin(ServiceBase):
         if not messages:
             raise ConflictError(f"读取不到 {bot} 的消息（{problem}），这个来源也还没有收到过消息，请手动粘贴几条")
         return {"messages": messages, "origin": "history", "problem": problem}
+
+    async def enqueue_source_messages(self, bot: str, messages: Any) -> dict[str, int]:
+        """把管理台确认过的历史消息送入正常接收管线，消息级去重仍由 Store 原子保证。"""
+        bot = ai.text_field(bot, limit=100, label="来源")
+        if not bot or bot.lower().startswith("rss:"):
+            raise ValueError("历史转存目前只支持 Telegram 来源")
+        if not isinstance(messages, list) or not 1 <= len(messages) <= 20:
+            raise ValueError("一次只能转存 1 到 20 条历史消息")
+        accepted = duplicate = 0
+        for item in messages:
+            if not isinstance(item, dict):
+                raise ValueError("历史消息格式无效")
+            text = ai.text_field(item.get("text"), limit=4000, label="消息正文")
+            msg_id = ai.text_field(item.get("msg_id"), limit=100, label="消息 ID")
+            if not text or not msg_id:
+                raise ValueError("历史消息缺少正文或消息 ID")
+            urls = item.get("urls") or []
+            if not isinstance(urls, list) or any(not isinstance(url, str) for url in urls):
+                raise ValueError("历史消息链接格式无效")
+            source = ai.text_field(item.get("source") or bot, limit=100, label="来源")
+            ctx = await self.pipeline.accept(PipelineContext(
+                RawMessage(source=source, msg_id=msg_id, text=text, urls=urls,
+                           extra={"manual_history": True})))
+            if ctx is None:
+                duplicate += 1
+            else:
+                accepted += 1
+        return {"accepted": accepted, "duplicate": duplicate}
 
     @staticmethod
     def _rule_samples(samples: Any, *, limit: int = 20) -> list[str]:

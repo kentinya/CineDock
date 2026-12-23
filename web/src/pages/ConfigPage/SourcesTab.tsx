@@ -1,12 +1,15 @@
 import { useState } from 'react';
-import { ChevronDown, Plus, Radio, Regex, ScanSearch, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { ChevronDown, History, Plus, Radio, Regex, ScanSearch, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { toast } from 'sonner';
+import { sourceApi } from '@/api/sources';
 import { EmptyState } from '@/components/app/EmptyState';
 import { Field } from '@/components/app/Field';
 import { Panel } from '@/components/app/Panel';
 import { Select } from '@/components/app/Select';
 import { Button } from '@/components/ui/button';
 import { approvalLabels, PARSE_RULE_FIELDS, PARSE_RULE_LABELS, SLOT_LABELS } from '@/lib/status';
-import { cn } from '@/lib/utils';
+import { cn, errorMessage } from '@/lib/utils';
+import { confirmDialog } from '@/lib/confirm';
 import { obj, prune, rows, strings, text, type Obj } from '@/lib/values';
 import { LinesField, ListInput } from './fields';
 import { ParseRulesDialog } from './ParseRulesDialog';
@@ -52,10 +55,42 @@ function SourceCard({ index, source, defaults, aliases, catalog, collapsible, ex
   const ruleFields = PARSE_RULE_FIELDS.filter(f => text(parseRules[f]).trim());
   const [rulesOpen, setRulesOpen] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [historyBusy, setHistoryBusy] = useState(false);
   const overrides = Number(strings(filters.must_have).length > 0) + Number(strings(filters.block_keywords).length > 0);
   const setFilter = (key: string, list: string[]) => {
     const next = prune({ ...filters, [key]: list.length ? list : undefined });
     onChange({ filters: Object.keys(next).length ? next : undefined });
+  };
+  const transferHistory = async () => {
+    const bot = bots[0]?.trim();
+    if (!bot || historyBusy) return;
+    setHistoryBusy(true);
+    try {
+      const fetched = await sourceApi.messages(bot, 10);
+      const messages = fetched.messages.filter(m => m.msg_id);
+      if (!messages.length) {
+        toast.error('没有读到带消息 ID 的历史消息，请先确认 Telegram 已连接');
+        return;
+      }
+      const preview = messages.slice(0, 5).map((m, i) => ({
+        label: `第 ${i + 1} 条`,
+        value: (m.text.split(/\r?\n/).find(Boolean) ?? '（无正文）').slice(0, 100),
+      }));
+      const origin = fetched.origin === 'telegram' ? 'Telegram 最近消息' : '本地已接收消息';
+      if (!(await confirmDialog({
+        title: `读取 ${messages.length} 条历史消息并转存？`,
+        description: `${origin}会进入正常识别、Jellyfin 查重和 115 转存流程。已处理过的消息会自动跳过。`,
+        details: preview,
+        confirmText: '确认并开始转存',
+        cancelText: '取消',
+      }))) return;
+      const result = await sourceApi.historyTransfer(bot, messages);
+      toast.success(`已入队 ${result.accepted} 条${result.duplicate ? `，跳过重复 ${result.duplicate} 条` : ''}`);
+    } catch (e) {
+      toast.error(errorMessage(e, '读取历史消息失败'));
+    } finally {
+      setHistoryBusy(false);
+    }
   };
   // 当前值不在可选项里（扩展被卸载、目录被删）时，Select 会单独标出来，不会悄悄显示成别的值
   const providerOptions = (slot: string) =>
@@ -148,6 +183,10 @@ function SourceCard({ index, source, defaults, aliases, catalog, collapsible, ex
               <Button size="sm" variant="outline" className="bg-card" onClick={() => setTesting(true)}
                 title="按这个来源当前的设置（含未保存的修改）完整识别一条消息">
                 <ScanSearch />测试识别
+              </Button>
+              <Button size="sm" variant="outline" className="bg-card" disabled={historyBusy || !bots[0]}
+                onClick={() => void transferHistory()} title="读取最近 10 条 Telegram 消息，确认后进入转存流程">
+                {historyBusy ? <ScanSearch className="animate-spin" /> : <History />}读取历史并转存
               </Button>
             </div>
           </div>

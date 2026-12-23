@@ -271,7 +271,8 @@ class TelegramUserbotSource:
         async for msg in self._client.iter_messages(entity, limit=limit * 3):
             if getattr(msg, "action", None) or not (msg.raw_text or "").strip():
                 continue
-            out.append({"text": msg.raw_text, "urls": _extract_urls(msg)})
+            out.append({"text": msg.raw_text, "urls": _extract_urls(msg), "msg_id": str(msg.id),
+                        "source": _entity_name(entity)})
             if len(out) >= limit:
                 break
         return out
