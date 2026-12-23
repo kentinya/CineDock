@@ -3,6 +3,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AppearanceTab } from './AppearanceTab';
 import { BasicTab } from './BasicTab';
 import { ConfigFrame } from './ConfigFrame';
+import { JellyfinTab } from './JellyfinTab';
 import { ConnectionsTab } from './ConnectionsTab';
 import { ProxyTab } from './ProxyTab';
 import { RecognitionTab } from './RecognitionTab';
@@ -17,6 +18,7 @@ const TABS = [
   { value: 'advanced', label: '识别与确认' },
   { value: 'services', label: 'AI 与 TMDB' },
   { value: 'telegram', label: 'Telegram' },
+  { value: 'jellyfin', label: 'Jellyfin' },
   { value: 'connections', label: '115 网盘' },
   { value: 'proxy', label: '网络代理' },
   { value: 'system', label: '运行与安全' },
@@ -82,6 +84,9 @@ export default function SettingsPage() {
           </TabsContent>
           <TabsContent value="telegram">
             <TelegramTab config={config} setField={setField} {...secretProps} />
+          </TabsContent>
+          <TabsContent value="jellyfin">
+            <JellyfinTab config={config} setField={setField} {...secretProps} />
           </TabsContent>
           <TabsContent value="connections">
             <ConnectionsTab connections={data.connections} config={config} setField={setField} />

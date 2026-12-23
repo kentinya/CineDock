@@ -25,6 +25,7 @@ NAMES = {
     "tmdb_api_key": "TMDB API Key",
     "telegram_api_id": "Telegram API ID",
     "telegram_api_hash": "Telegram API Hash",
+    "jellyfin_api_key": "Jellyfin API Key",
     "proxy_password": "代理密码",
     "web_password": "Web 登录密码",
 }
