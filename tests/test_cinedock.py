@@ -187,6 +187,41 @@ class TestCineDock(PipelineCase):
         self.assertEqual(ctx.state, TaskState.DONE, ctx.trail)
         self.assertTrue(self.store.seen("movie", "dryrun:1:movie:329865"))
 
+    async def test_jellyfin_standard_auth_and_retry_after_401(self):
+        plugin = jellyfin.Jellyfin()
+        requests = []
+
+        def reply(request):
+            requests.append(request)
+            if len(requests) == 1:
+                return httpx2.Response(401, text="private-response")
+            return httpx2.Response(200, json={"TotalRecordCount": 1,
+                                               "Items": [{"Id": "1", "Name": "A", "Type": "Movie"}]})
+
+        client = httpx2.AsyncClient
+        with self.pl.scope(), patch.dict("os.environ", {"JELLYFIN_URL": "https://mock",
+                                                        "JELLYFIN_API_KEY": "test-token"}), \
+                patch.object(httpx2, "AsyncClient", lambda **kw: client(transport=httpx2.MockTransport(reply), **kw)), \
+                self.assertLogs("cinedock.jellyfin", level="INFO") as logs:
+            await plugin.tick()
+            self.assertTrue(plugin.snapshot()["unavailable"])
+            self.assertEqual(self.store.state_get("jellyfin", "last")["delay"], 60)
+            self.store.state_delete("jellyfin", "last")
+            await plugin.tick()
+            self.assertEqual(len(plugin.snapshot()["movies"]), 1)
+            self.assertEqual(self.store.state_get("jellyfin", "last")["delay"], 600)
+        self.assertEqual(len(requests), 2)
+        for request in requests:
+            self.assertTrue(request.headers["Authorization"].startswith("MediaBrowser "))
+            self.assertIn('Token="test-token"', request.headers["Authorization"])
+            self.assertNotIn("X-Emby-Token", request.headers)
+            self.assertNotIn("test-token", str(request.url))
+        messages = "\n".join(logs.output)
+        self.assertIn("HTTP 401", messages)
+        self.assertIn("同步成功", messages)
+        self.assertNotIn("test-token", messages)
+        self.assertNotIn("private-response", messages)
+
     async def test_jellyfin_unavailable_clears_inventory(self):
         plugin = jellyfin.Jellyfin()
         with self.pl.scope(), patch.dict("os.environ", {"JELLYFIN_URL": "http://mock", "JELLYFIN_API_KEY": "fake"}):
