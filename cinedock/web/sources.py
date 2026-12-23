@@ -24,6 +24,11 @@ class ParseRulesPayload(BaseModel):
     rules: dict[str, str] = Field(default_factory=dict)
 
 
+class HistoryTransferPayload(BaseModel):
+    bot: str = ""
+    messages: list[dict[str, Any]] = Field(default_factory=list)
+
+
 def router(service) -> APIRouter:
     api = APIRouter()
 
@@ -36,6 +41,10 @@ def router(service) -> APIRouter:
     @api.get("/api/sources/messages")
     async def source_messages(bot: str, limit: int = Query(default=10, ge=1, le=20)):
         return await service.source_messages(bot, limit)
+
+    @api.post("/api/sources/history-transfer")
+    async def history_transfer(payload: HistoryTransferPayload):
+        return await service.enqueue_source_messages(payload.bot, payload.messages)
 
     @api.post("/api/sources/parse-rules/draft")
     async def draft_parse_rules(payload: ParseRulesPayload):
