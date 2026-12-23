@@ -33,12 +33,13 @@ export const CONFIG_SECTIONS = [
   { label: 'AI 服务', tab: 'services', paths: ['llm'] },
   { label: 'TMDB', tab: 'services', paths: ['tmdb'] },
   { label: 'Telegram', tab: 'telegram', paths: ['telegram'] },
+  { label: 'Jellyfin', tab: 'jellyfin', paths: ['jellyfin'] },
   { label: '115 请求限速', tab: 'connections', paths: ['p115'] },
   { label: '网络代理', tab: 'proxy', paths: ['proxy'] },
   { label: '运行参数', tab: 'system', paths: ['runtime'] },
 ];
 export const SYSTEM_KEYS = ['save_dirs', 'defaults', 'sources', 'approval',
-  'llm', 'tmdb', 'telegram', 'p115', 'proxy', 'runtime'];
+  'llm', 'tmdb', 'telegram', 'jellyfin', 'p115', 'proxy', 'runtime'];
 
 /**
  * 后端的校验错误（如「llm.model 不能为空」「sources[0] bot 重复」）前面标上分区名，方便找到要改的地方。

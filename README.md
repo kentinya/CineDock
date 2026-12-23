@@ -17,13 +17,13 @@
 首次安装可跳过本节。新版使用 `cinedock.db`。如果直接连接空卷或未迁移数据库，程序会新建空库，无法根据旧记录去重。
 
 1. 停止 Web 和 Worker，备份完整的 `data/` 或 Docker 数据卷。使用 Compose 时先记下挂载到 `/app/data` 的旧卷实际名称，保留该卷。
-2. 对照 [.env.example](.env.example) 更新 Web、代理和数据卷变量的前缀为 `CINEDOCK_`。复用旧卷时在 `.env` 设置 `CINEDOCK_DATA_VOLUME` 为旧卷实际名称，同时设置 `CINEDOCK_EXTERNAL_VOLUME=true`。本地运行可继续使用原数据目录。
+2. 对照 [.env.example](.env.example) 更新 Web、代理和数据卷变量的前缀为 `CINEDOCK_`。复用旧卷时在 `.env` 设置 `CINEDOCK_DATA_VOLUME` 为旧卷实际名称，同时设置 `CINEDOCK_EXTERNAL_VOLUME=true`。Jellyfin 连接信息也可迁移到管理台「设置 → Jellyfin」。本地运行可继续使用原数据目录。
 3. 在停机状态下将数据目录中原来的任务数据库（上一版为 `media_inbox.db`）改名为 `cinedock.db`。如有同名的 `-wal`、`-shm` 或 `-journal` 文件，保留后缀一起改名。如果新库已存在，请先核对两份数据，避免覆盖。
 4. 重新构建并先启动管理台，用原密码重新登录，核对历史任务和 115 目录后再启动 Worker。网盘上的旧任务目录保留原名。
 
 ## 首次运行
 
-1. 从 [.env.example](.env.example) 复制一份为 `.env`，填写可从容器访问的 Jellyfin 地址和 API Key。可按需填写媒体库 ID 和 RSS 地址。请勿将密钥、私有订阅链接、会话或 `data/` 提交到仓库。
+1. 从 [.env.example](.env.example) 复制一份为 `.env`，按需填写 RSS 地址。Jellyfin 地址与 API Key 可在管理台「设置 → Jellyfin」中填写。请勿将密钥、私有订阅链接、会话或 `data/` 提交到仓库。
 2. 在项目根目录构建并启动管理台。
 
    ```sh
@@ -31,7 +31,7 @@
    docker compose up -d --no-build web
    ```
 
-3. 打开 [本机管理台](http://127.0.0.1:28080)，设置密码，配置 Telegram API、TMDB 密钥、115 登录和接收目录。建议先给所有来源指定同一个 115 测试目录。
+3. 打开 [本机管理台](http://127.0.0.1:28080)，设置密码，在「设置 → Jellyfin」填写服务器地址和 API Key，在「设置 → Telegram」填写 Telegram API，配置 TMDB 密钥、115 登录和接收目录。建议先给所有来源指定同一个 115 测试目录。
 4. 在来源卡片中添加 Telegram 频道或 Bot。添加 RSS 时在同一输入框填写 `rss:film`，订阅地址写在 `.env` 的 `RSS_FILM_URL`。可继续添加 `rss:tv` 和对应的 `RSS_TV_URL`。默认使用规则识别并自动转存。启用 AI 时，先在「设置 → AI 与 TMDB」填写兼容 OpenAI 的接口、密钥和模型，再在「基础」或已有来源卡片中选择「AI 识别」。
 5. 使用 Telegram 时，先登录个人账号。只用 RSS 时跳过登录命令，直接启动后台。两个容器共用本地构建的镜像和数据卷。
 

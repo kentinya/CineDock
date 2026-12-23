@@ -7,16 +7,18 @@ import os
 import time
 from uuid import uuid4
 
-from ..core import runtime, works
+from ..core import runtime, secret_store, works
 from ..core.registry import register
 
 log = logging.getLogger("cinedock.jellyfin")
 
 
 def connection():
-    url = os.getenv("JELLYFIN_URL", "").strip().rstrip("/")
-    key = os.getenv("JELLYFIN_API_KEY", "").strip()
-    libraries = [v.strip() for v in os.getenv("JELLYFIN_LIBRARY_IDS", "").split(",") if v.strip()]
+    config = runtime.get_config().get("jellyfin") or {}
+    url = str(config.get("url") or os.getenv("JELLYFIN_URL", "")).strip().rstrip("/")
+    key = secret_store.get("jellyfin_api_key") or os.getenv("JELLYFIN_API_KEY", "").strip()
+    raw_libraries = str(config.get("library_ids") or os.getenv("JELLYFIN_LIBRARY_IDS", ""))
+    libraries = [v.strip() for v in raw_libraries.split(",") if v.strip()]
     fingerprint = hashlib.sha256("\0".join([url, key, *libraries]).encode()).hexdigest()
     return url, key, libraries, fingerprint
 
@@ -81,7 +83,7 @@ class Jellyfin:
     name = "jellyfin"
     default_enabled = False
     ui_label = "Jellyfin 只读查重"
-    ui_description = "从环境变量读取连接信息，每 10 分钟同步。未就绪时暂停自动转存。"
+    ui_description = "从设置页读取只读连接信息，每 10 分钟同步。未就绪时暂停自动转存。"
     provides = {"periodic_tick": "tick", "external_library": "snapshot"}
 
     def snapshot(self):
