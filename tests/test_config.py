@@ -93,8 +93,8 @@ class TestPluginSettings(unittest.TestCase):
                 found = registry.builtin_settings()
         finally:
             registry.builtin_settings.cache_clear()
-        self.assertEqual(found, {})
-        self.assertEqual(set(imported), {"cinedock.plugins"})
+        self.assertEqual(set(found), {"episode_tracker"})
+        self.assertEqual(set(imported), {"cinedock.plugins", "cinedock.plugins.episode_tracker.settings"})
 
 
 class TestEnsureConfig(unittest.TestCase):

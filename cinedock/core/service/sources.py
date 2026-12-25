@@ -1,11 +1,11 @@
 """来源：识别测试、来源样例与识别规则。"""
 from __future__ import annotations
 
-import time
 import asyncio
 import copy
 import json
 import logging
+import time
 from typing import Any
 
 
@@ -15,6 +15,7 @@ from ..contracts import PipelineContext, RawMessage
 from .base import ConflictError, ServiceBase
 
 log = logging.getLogger("cinedock.service")
+
 
 # 起草识别规则时交给 AI 的样例条数与每条的字数（试跑仍用全部样例）
 RULE_DRAFT_SAMPLES = 6
@@ -62,17 +63,20 @@ class SourceMixin(ServiceBase):
                 "decision": getattr(decision, "value", str(decision)),
                 "confidence": ctx.meta.get("confidence"), "trail": ctx.trail}
 
-    async def source_messages(self, bot: str, limit: int = 10) -> dict[str, Any]:
+    async def source_messages(self, bot: str, limit: int = 10, randomize: bool = False,
+                              before_id: int = 0) -> dict[str, Any]:
         """来源最近的消息：主进程在线时请它用监听会话实时读取，读不到时用这个来源已经收到的消息。"""
         bot = ai.text_field(bot, limit=100, label="来源")
         if not bot:
             raise ValueError("请先填写来源（Bot 或频道的用户名）")
-        limit = max(1, min(int(limit), 20))
+        limit = max(1, min(int(limit), 100))
+        if randomize and before_id:
+            raise ValueError("随机抽取不能同时指定翻页位置")
         source = self.store.health_status().get("source", {})
         if bot.lower().startswith("rss:"):
             problem = "RSS 仅使用已接收的条目"
         elif source.get("status") == "connected" and not source.get("stale", True):
-            fetch_id = self.store.request_source_fetch(bot, limit)
+            fetch_id = self.store.request_source_fetch(bot, limit, randomize=randomize, before_id=before_id)
             deadline, problem = time.monotonic() + 25, "主进程没有及时响应"
             while time.monotonic() < deadline:
                 await asyncio.sleep(0.5)
@@ -84,6 +88,8 @@ class SourceMixin(ServiceBase):
                     break
         else:
             problem = "监听服务没有运行或还没连上 Telegram"
+        if randomize or before_id:
+            raise ConflictError(f"无法读取 Telegram 历史消息（{problem}）")
         messages = self.store.source_messages(bot, limit)
         if not messages:
             raise ConflictError(f"读取不到 {bot} 的消息（{problem}），这个来源也还没有收到过消息，请手动粘贴几条")
@@ -94,13 +100,13 @@ class SourceMixin(ServiceBase):
         bot = ai.text_field(bot, limit=100, label="来源")
         if not bot or bot.lower().startswith("rss:"):
             raise ValueError("历史转存目前只支持 Telegram 来源")
-        if not isinstance(messages, list) or not 1 <= len(messages) <= 20:
-            raise ValueError("一次只能转存 1 到 20 条历史消息")
-        accepted = duplicate = 0
+        if not isinstance(messages, list) or not 1 <= len(messages) <= 100:
+            raise ValueError("一次只能转存 1 到 100 条历史消息")
+        batch = []
         for item in messages:
             if not isinstance(item, dict):
                 raise ValueError("历史消息格式无效")
-            text = ai.text_field(item.get("text"), limit=4000, label="消息正文")
+            text = ai.text_field(item.get("text"), limit=4096, label="消息正文")
             msg_id = ai.text_field(item.get("msg_id"), limit=100, label="消息 ID")
             if not text or not msg_id:
                 raise ValueError("历史消息缺少正文或消息 ID")
@@ -108,9 +114,11 @@ class SourceMixin(ServiceBase):
             if not isinstance(urls, list) or any(not isinstance(url, str) for url in urls):
                 raise ValueError("历史消息链接格式无效")
             source = ai.text_field(item.get("source") or bot, limit=100, label="来源")
-            ctx = await self.pipeline.accept(PipelineContext(
-                RawMessage(source=source, msg_id=msg_id, text=text, urls=urls,
-                           extra={"manual_history": True})))
+            batch.append(RawMessage(source=source, msg_id=msg_id, text=text, urls=urls,
+                                    extra={"manual_history": True}))
+        accepted = duplicate = 0
+        for raw in batch:
+            ctx = await self.pipeline.accept(PipelineContext(raw))
             if ctx is None:
                 duplicate += 1
             else:

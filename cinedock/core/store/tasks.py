@@ -102,6 +102,19 @@ class TaskRepository(Database):
                 self._conn.execute("UPDATE tasks SET not_before=? WHERE task_id=?", (until, ctx.task_id))
             self._mark_staged(ctx, written)
 
+    @_locked
+    def pending_episodes(self) -> set[tuple[int, int, int]]:
+        """待处理的追剧任务跨轮次占位，避免每天都给同一缺集发起新任务。"""
+        result = set()
+        for row in self._conn.execute(
+            "SELECT json_extract(snapshot, '$.raw.extra.episode_tracker') AS target FROM tasks "
+            "WHERE state IN ('received','parsed','pending_approval','queued','saving','stored','need_manual') "
+            "AND json_extract(snapshot, '$.raw.extra.episode_tracker') IS NOT NULL"
+        ):
+            target = json.loads(row["target"])
+            result.update((target["tmdbid"], season, ep) for season, ep in target["pairs"])
+        return result
+
     def accept_task(self, ctx: PipelineContext) -> bool:
         """消息唯一键和任务快照一起提交；任一失败都回滚。"""
         key = f"{ctx.raw.source}:{ctx.raw.msg_id}"

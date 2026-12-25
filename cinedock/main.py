@@ -24,7 +24,7 @@ from .core.config import load_env, normalize_config, source_bots
 from .core.contracts import PipelineContext, RawMessage, TaskState
 from .core.pipeline import Pipeline
 from .core.registry import discover
-from .core.store import Store
+from .core.store import DEDUP_MESSAGE, Store
 from .core.worker import Worker
 
 
@@ -111,7 +111,16 @@ async def _serve_fetch(store: Store, source, request: dict) -> None:
     try:
         if not hasattr(source, "recent"):
             raise RuntimeError("当前消息源不支持读取历史消息")
-        messages = await asyncio.wait_for(source.recent(request["bot"], request["max_count"]), 20)
+        bot, count = request["bot"], request["max_count"]
+        if request.get("randomize"):
+            if not hasattr(source, "random_history"):
+                raise RuntimeError("当前消息源不支持随机抽取")
+            read = source.random_history(bot, count, seen=lambda key: store.seen(DEDUP_MESSAGE, key))
+        elif request.get("before_id"):
+            read = source.recent(bot, count, before_id=request["before_id"])
+        else:
+            read = source.recent(bot, count)
+        messages = await asyncio.wait_for(read, 20)
     except asyncio.CancelledError:
         store.finish_source_fetch(request["id"], error="主进程正在切换消息源")
         raise

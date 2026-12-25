@@ -39,8 +39,9 @@ def router(service) -> APIRouter:
         return await service.test_parse(payload.text, payload.urls, payload.source, rule=rule)
 
     @api.get("/api/sources/messages")
-    async def source_messages(bot: str, limit: int = Query(default=10, ge=1, le=20)):
-        return await service.source_messages(bot, limit)
+    async def source_messages(bot: str, limit: int = Query(default=10, ge=1, le=100),
+                              randomize: bool = False, before_id: int = Query(default=0, ge=0, le=2147483647)):
+        return await service.source_messages(bot, limit, randomize=randomize, before_id=before_id)
 
     @api.post("/api/sources/history-transfer")
     async def history_transfer(payload: HistoryTransferPayload):

@@ -254,6 +254,22 @@ class TestTelegramListen(unittest.IsolatedAsyncioTestCase):
         await source.recent("-1001234567890")
         self.assertEqual(refs, [-1001234567890, "@bot", -1001234567890])  # 数字字符串会被 Telethon 当成电话号码
 
+    async def test_random_history_samples_channel_ids_and_skips_processed_messages(self):
+        entity = types.SimpleNamespace(username="Bot", id=7)
+        client = FakeTelegram([tg_message(i) for i in (1, 3, 5, 8, 9)])
+        source = TelegramUserbotSource()
+        source._client, source._authorized = client, True
+
+        def sample(population, count):
+            if isinstance(population, range):  # 首尾 ID 覆盖整个频道历史
+                return [3, 5, 8]
+            return [3, 8][:count]
+
+        with patch("cinedock.providers.source.random.sample", side_effect=sample), \
+                patch.object(source, "_history_entity", return_value=entity):
+            result = await source.random_history("@bot", 2, seen=lambda key: key == "@Bot:5")
+        self.assertEqual([item["msg_id"] for item in result], ["3", "8"])
+
     async def test_slow_or_rate_limited_connects_are_retried(self):
         outcomes = ["hang", InvalidBufferError(struct.pack("<i", -429)), None]
         problems = []

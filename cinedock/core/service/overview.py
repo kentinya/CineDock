@@ -129,6 +129,11 @@ class OverviewMixin(ServiceBase):
         record = self.store.get_task_record(task_id)
         if not record:
             raise NotFoundError("任务不存在")
+        storage = record["context"]["meta"].get("storage", {})
+        cid = (storage.get("manifest") or {}).get("staging_cid")
+        if cid and storage.get("provider") == "p115" and storage.get("phase") != "abandoned":
+            # 115 的目录编号可能超过 JavaScript 的安全整数范围。
+            record["task_dir_cid"] = str(cid)
         ctx = self.store.get_task(task_id)
         record["actions"] = self.task_actions(ctx)
         record.update(self._auto_target(ctx if record["state"] == TaskState.PENDING_APPROVAL.value else None))

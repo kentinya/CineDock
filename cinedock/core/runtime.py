@@ -58,6 +58,7 @@ class Services:
         self.store = store
         self._targets = notify_targets
         self._registry = registry
+        self._ingest = None
 
     def data_dir(self) -> Path | None:
         """当前 Store 所在的数据目录（内存库返回 None，供扩展把大索引文件写在数据目录下）。"""
@@ -83,6 +84,23 @@ class Services:
     def storage_for(self, ctx):
         """这个任务使用的存储 Provider（见 ``storage_name``）；没有注册时抛 KeyError。"""
         return self.storage(storage_name(ctx))
+
+    def source(self, name: str | None = None):
+        """消息源 Provider；扩展通过它读取来源的历史消息。"""
+        if self._registry is None:
+            raise KeyError("未找到消息源 Provider")
+        provider = name or str(get_config().get("providers", {}).get("source") or "")
+        return self._registry.get_provider("source", provider)
+
+    def bind_ingest(self, callback) -> None:
+        """绑定内核的统一消息接收入口，供需要补拉消息的扩展使用。"""
+        self._ingest = callback
+
+    async def accept_raw(self, raw) -> Any:
+        """把补拉的原始消息送进与实时监听相同的接收、识别和转存链路。"""
+        if self._ingest is None:
+            raise RuntimeError("消息接收入口尚未绑定")
+        return await self._ingest(raw)
 
     def health_status(self) -> dict[str, Any]:
         """各组件最近的心跳与调用结果（只读），如存储 Provider 的路由回报凭证状态时使用。"""
@@ -155,6 +173,9 @@ class Services:
         snaps = self.external_libraries() if _snaps is None else _snaps
         return [*self.store.stored_series(), *(item for snap in snaps if snap.get("complete")
                                               for item in snap.get("series", []))]
+
+    def pending_episodes(self) -> set[tuple[int, int, int]]:
+        return self.store.pending_episodes()
 
     def save_task(self, ctx) -> None:
         """持久化任务快照（供有中途检查点需求的 Hook 使用，避免直接访问内部 store）。"""

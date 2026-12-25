@@ -16,6 +16,7 @@ from .. import runtime
 from ..config import config_revision, normalize_config
 from ..registry import Registry
 from ..store import Store
+from ..contracts import PipelineContext, RawMessage
 from .hooks import (
     DELIVERY_TIMEOUT_SEC,
     LATE_ALERT_SEC,
@@ -40,6 +41,11 @@ class Pipeline(_IngestMixin, _TransferMixin, _ScheduleMixin):
         self._config_stamp: tuple[int, int, int] | None = None  # 上次读取时配置文件的 (inode, mtime, 大小)
         self.save_dirs: dict[str, str] = self.cfg["save_dirs"]
         self.services = runtime.Services(store, self.notify_targets, registry, require_inventory=require_inventory)
+        self.services.bind_ingest(self._accept_raw)
+
+    async def _accept_raw(self, raw: RawMessage) -> PipelineContext | None:
+        """统一接收入口，实时消息与扩展补拉共用同一套消息级去重。"""
+        return await self.accept(PipelineContext(raw=raw))
 
 
 __all__ = [

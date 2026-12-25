@@ -10,6 +10,7 @@ import { RecognitionTab } from './RecognitionTab';
 import { ServicesTab, SystemTab, TelegramTab } from './ServiceTabs';
 import { CONFIG_SECTIONS, SYSTEM_KEYS } from './shared';
 import { SourcesTab } from './SourcesTab';
+import { EpisodeTrackerTab } from './EpisodeTrackerTab';
 import { useConfigDraft } from './useConfigDraft';
 
 const TABS = [
@@ -19,6 +20,7 @@ const TABS = [
   { value: 'services', label: 'AI 与 TMDB' },
   { value: 'telegram', label: 'Telegram' },
   { value: 'jellyfin', label: 'Jellyfin' },
+  { value: 'tracker', label: '追剧补全' },
   { value: 'connections', label: '115 网盘' },
   { value: 'proxy', label: '网络代理' },
   { value: 'system', label: '运行与安全' },
@@ -41,7 +43,7 @@ export default function SettingsPage() {
     return next;
   }, { replace: true });
 
-  const draft = useConfigDraft(SYSTEM_KEYS);
+  const draft = useConfigDraft([...SYSTEM_KEYS, 'plugins']);
   const { data, config, setField, update } = draft;
   const dirtySections = CONFIG_SECTIONS.filter(s => s.paths.some(draft.changed));
   const dirtyTabs = new Set(dirtySections.map(s => s.tab));
@@ -58,7 +60,7 @@ export default function SettingsPage() {
     >
       {data && secretProps ? (
         <Tabs value={tab} onValueChange={setTab} className="gap-5">
-          <TabsList className="grid h-auto w-full grid-cols-3 rounded-lg sm:grid-cols-5 bg-muted p-1 md:inline-flex md:w-fit">
+          <TabsList className="grid h-auto w-full grid-cols-3 rounded-lg sm:grid-cols-5 bg-muted p-1 xl:inline-flex xl:w-fit xl:max-w-full xl:flex-wrap">
             {TABS.map(t => (
               <TabsTrigger key={t.value} value={t.value} className={TRIGGER_CLASS}>
                 {t.label}
@@ -87,6 +89,9 @@ export default function SettingsPage() {
           </TabsContent>
           <TabsContent value="jellyfin">
             <JellyfinTab config={config} setField={setField} {...secretProps} />
+          </TabsContent>
+          <TabsContent value="tracker">
+            <EpisodeTrackerTab config={config} update={update} busy={draft.busy || draft.dirty} />
           </TabsContent>
           <TabsContent value="connections">
             <ConnectionsTab connections={data.connections} config={config} setField={setField} />

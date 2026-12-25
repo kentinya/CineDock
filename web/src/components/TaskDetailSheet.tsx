@@ -11,6 +11,7 @@ import { MediaCover } from '@/components/app/MediaCover';
 import { Select } from '@/components/app/Select';
 import { Sheet } from '@/components/app/Sheet';
 import { StatusBadge, ToneBadge } from '@/components/app/StatusBadge';
+import { CopyLink, TaskLinks } from '@/components/TaskLinks';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -331,6 +332,8 @@ export function TaskDetailSheet({ taskId, onClose, onChanged }: TaskDetailSheetP
             </div>
           </div>
 
+          <TaskLinks parsed={detail.context.parsed} cid={detail.task_dir_cid} />
+
           {/* 异常与待人工诊断块（统一安全灯红） */}
           {detail.error ? (
             <div className="flex gap-2.5 rounded-md border-l-[3px] border-destructive bg-destructive/10 px-3.5 py-3 text-sm">
@@ -430,7 +433,12 @@ export function TaskDetailSheet({ taskId, onClose, onChanged }: TaskDetailSheetP
 
           {parsed?.ed2k?.length ? (
             <Section title="115 离线下载 · ed2k">
-              {parsed.ed2k.map(item => <p className="break-all" key={item.hash}>{item.name}</p>)}
+              {parsed.ed2k.map(item => (
+                <div key={item.hash} className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 break-all">{item.name}</span>
+                  {item.url && <CopyLink url={item.url} label="复制 ed2k 链接" />}
+                </div>
+              ))}
             </Section>
           ) : null}
 

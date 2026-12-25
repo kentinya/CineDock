@@ -13,9 +13,11 @@ class SourceRepository(Database):
 
     @_locked
     def source_watermark(self, source: str) -> int | None:
-        """某来源已接收的最大消息 ID；重连后从这里补拉，首次监听返回 None。"""
+        """某来源自动接收的最大消息 ID（手动抽样不能触发重连时批量补拉）；重连后从这里补拉，首次监听返回 None。"""
         row = self._conn.execute(
             "SELECT MAX(CAST(msg_id AS INTEGER)) m FROM tasks WHERE lower(source)=lower(?) "
+            "AND COALESCE(json_extract(snapshot, '$.raw.extra.manual_history'), 0)=0 "
+            "AND json_extract(snapshot, '$.raw.extra.episode_tracker') IS NULL "
             "AND msg_id GLOB '[0-9]*' AND msg_id NOT GLOB '*[^0-9]*'", (source,)
         ).fetchone()
         return int(row["m"]) if row and row["m"] is not None else None
@@ -36,20 +38,21 @@ class SourceRepository(Database):
                 break
         return out
 
-    def request_source_fetch(self, bot: str, count: int) -> int:
+    def request_source_fetch(self, bot: str, count: int, *, randomize: bool = False, before_id: int = 0) -> int:
         now = time.time()
         with self._lock, self._conn:
             self._conn.execute("DELETE FROM source_fetches WHERE created_at<?", (now - 3600,))
             return self._conn.execute(
-                "INSERT INTO source_fetches (bot, max_count, created_at, updated_at) VALUES (?,?,?,?)",
-                (bot, count, now, now)).lastrowid
+                "INSERT INTO source_fetches (bot, max_count, randomize, before_id, created_at, updated_at) "
+                "VALUES (?,?,?,?,?,?)", (bot, count, randomize, before_id, now, now)).lastrowid
 
     def claim_source_fetches(self) -> list[dict[str, Any]]:
         """主进程领取待处理的读取请求；一分钟前的请求管理台早已放弃等待，不再处理。"""
         now = time.time()
         with self._lock, self._conn:
             rows = [dict(r) for r in self._conn.execute(
-                "SELECT id, bot, max_count FROM source_fetches WHERE status='pending' AND created_at>=?", (now - 60,))]
+                "SELECT id, bot, max_count, randomize, before_id FROM source_fetches "
+                "WHERE status='pending' AND created_at>=?", (now - 60,))]
             self._conn.executemany("UPDATE source_fetches SET status='running', updated_at=? WHERE id=?",
                                    [(now, r["id"]) for r in rows])
             return rows

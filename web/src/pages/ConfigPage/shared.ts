@@ -33,6 +33,7 @@ export const CONFIG_SECTIONS = [
   { label: 'AI 服务', tab: 'services', paths: ['llm'] },
   { label: 'TMDB', tab: 'services', paths: ['tmdb'] },
   { label: 'Telegram', tab: 'telegram', paths: ['telegram'] },
+  { label: '追剧补全', tab: 'tracker', paths: ['plugins.episode_tracker'] },
   { label: 'Jellyfin', tab: 'jellyfin', paths: ['jellyfin'] },
   { label: '115 请求限速', tab: 'connections', paths: ['p115'] },
   { label: '网络代理', tab: 'proxy', paths: ['proxy'] },
