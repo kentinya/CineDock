@@ -1,7 +1,10 @@
 """运行概况：健康检查、检查更新、检片台概况、实时推送、运行日志与通知投递。"""
 from __future__ import annotations
 
+import asyncio
+import time
 from pathlib import Path
+
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -24,6 +27,40 @@ def router(service, store, bus, *, log_file: Path) -> APIRouter:
     @api.get("/api/dashboard")
     async def dashboard():
         return service.dashboard()
+
+    @api.get("/api/episode-tracker/status")
+    async def episode_status():
+        state = service.pipeline.services.state("episode_tracker")
+        return {"status": "等待后台接收" if state.get("scan_requested") else state.get("status", ""),
+                "result": state.get("last_result")}
+
+    preview_lock = asyncio.Lock()
+
+    @api.post("/api/episode-tracker/preview")
+    async def preview_episodes(restart: bool = False):
+        from ..plugins.episode_tracker import inspect_library
+        if preview_lock.locked():
+            raise HTTPException(status_code=409, detail="正在查询缺集，请等待本批完成")
+        async with preview_lock:
+            service.get_config()
+            with service.pipeline.scope():
+                report, _ = await inspect_library(preview=True, restart=restart)
+                return report
+
+    @api.post("/api/episode-tracker/scan")
+    async def scan_episodes():
+        """通知 Worker 立即执行一次追剧搜索，不在 Web 进程中连接 Telegram。"""
+        config = service.get_config()
+        if not config.get("plugins", {}).get("episode_tracker", {}).get("enabled", False):
+            raise HTTPException(status_code=409, detail="请先启用追剧补全")
+        worker = store.health_status().get("worker", {})
+        if worker.get("status") != "running" or worker.get("stale"):
+            raise HTTPException(status_code=409, detail="后台 Worker 未运行")
+        started = float(store.state_get("episode_tracker", "scan_started_at", 0) or 0)
+        if store.state_get("episode_tracker", "status") == "检查中" and time.time() - started < 900:
+            raise HTTPException(status_code=409, detail="已有追剧检查正在运行")
+        store.state_set("episode_tracker", "scan_requested", time.time())
+        return {"queued": True}
 
     @api.get("/api/events")
     async def events(request: Request):

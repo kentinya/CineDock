@@ -52,6 +52,8 @@ class ShareProbe:
     @staticmethod
     def _storage(ctx: PipelineContext):
         """任务的存储 Provider，能只读查询分享且凭证就绪时才返回。"""
+        if ctx.raw.extra.get("episode_tracker"):
+            return None  # 追剧任务仅在限速转存阶段读取分享清单
         p = ctx.parsed
         if not (p and p.is_media and not p.is_ad and p.has_link()):
             return None

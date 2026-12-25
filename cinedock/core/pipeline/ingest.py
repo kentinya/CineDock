@@ -1,7 +1,7 @@
 """阶段 1 与阶段 2：消息接收、识别解析、确定性置信度、决策与审批回调。"""
 from __future__ import annotations
 
-from .. import confidence
+from .. import confidence, tracking
 from ..contracts import Decision, PipelineContext, TaskState
 from .hooks import _DeliveryMixin
 
@@ -14,7 +14,10 @@ class _IngestMixin(_DeliveryMixin):
     # ------------------------------------------------------------------ #
     async def accept(self, ctx: PipelineContext) -> PipelineContext | None:
         """快速接收新消息并落为 RECEIVED；返回 None 表示消息级重复。"""
-        ctx.source_rule = self.rule_for(ctx.raw.source)
+        target = ctx.raw.extra.get("episode_tracker")
+        ctx.source_rule = self.rule_for(target["source"] if target else ctx.raw.source)
+        if target:
+            ctx.log(f"追剧补全 TMDB {target['tmdbid']} 目标季集 {target['pairs']}")
         self.stamp_config(ctx)
         await self.emit("on_message", ctx, persist=False)
         ctx.state = TaskState.RECEIVED
@@ -55,7 +58,7 @@ class _IngestMixin(_DeliveryMixin):
         )
         self.store.save_task(ctx)
 
-        if not await self.run_hooks("after_parse", ctx):
+        if not await self.run_hooks("after_parse", ctx) or not tracking.restrict_episodes(ctx):
             ctx.state = TaskState.SKIPPED
             self.store.save_task(ctx)
             return

@@ -144,6 +144,7 @@ interface ITaskContext {
 
 export interface ITaskDetail extends ITaskSummary {
   context: ITaskContext;
+  task_dir_cid?: string;
   auto_dir?: string | null;
   auto_path?: string | null;
   actions: TaskActionName[];

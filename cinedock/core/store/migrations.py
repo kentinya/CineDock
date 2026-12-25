@@ -147,8 +147,16 @@ def _subtitle_formats(conn: sqlite3.Connection) -> None:
                              (json.dumps(value, ensure_ascii=False), row_key))
 
 
+def _history_options(conn: sqlite3.Connection) -> None:
+    """v8：给旧库补上 Telegram 历史抽样及向前翻页参数。"""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(source_fetches)")}
+    for name in ("randomize", "before_id"):
+        if name not in columns:
+            conn.execute(f"ALTER TABLE source_fetches ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0")
+
+
 MIGRATIONS = (_baseline, _episode_work_keys, _provider_prefixed_targets, _task_versions, _kernel_upgrade_state,
-              _organizer_task_state, _subtitle_formats)
+              _organizer_task_state, _subtitle_formats, _history_options)
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

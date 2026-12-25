@@ -81,6 +81,24 @@ class TestManagementApi(WebCase):
         self.assertEqual(response.status_code, 404)
         self.assertNotIn('MUST_NOT_BE_EXPOSED', response.text)
 
+    def test_task_links_preserve_large_115_cid_and_hide_abandoned_folder(self):
+        ctx = PipelineContext(RawMessage('@test', '1', 'test'))
+        ctx.parsed = ParsedResource(is_media=True, share_code='example', receive_code='ab12')
+        ctx.state = TaskState.NEED_MANUAL
+        storage = ctx.ns('storage')
+        cid = 1234567890123456789
+        storage.update(provider='p115', phase='receiving', manifest={'staging_cid': cid})
+        self.app.state.store.save_task(ctx)
+        path = f'/api/tasks/{ctx.task_id}'
+        detail = self.client.get(path).json()
+        self.assertEqual(detail['task_dir_cid'], str(cid))
+        self.assertEqual(detail['context']['parsed']['share_code'], 'example')
+        self.assertEqual(detail['context']['parsed']['receive_code'], 'ab12')
+        storage['phase'] = 'abandoned'
+        ctx.state = TaskState.SKIPPED
+        self.app.state.store.save_task(ctx)
+        self.assertNotIn('task_dir_cid', self.client.get(path).json())
+
     def test_reconcile_preserves_manifest_and_only_queues_readback(self):
         from cinedock.core.contracts import ParsedResource, TaskState
         ctx = PipelineContext(RawMessage('@test', '1', 'test'))
@@ -222,7 +240,7 @@ class TestConsoleApi(WebCase):
     def test_dashboard_has_recent_counts_and_catalog_merges_multi_event_extensions(self):
         self.assertEqual(self.client.get("/api/dashboard").json()["recent"]["received_24h"], 5)
         events = self.client.get("/api/config").json()["extensions"]["events"]
-        self.assertNotIn("episode_tracker", {e["name"] for e in events})
+        self.assertIn("episode_tracker", {e["name"] for e in events})
 
 
 class TestAuth115Api(WebCase):

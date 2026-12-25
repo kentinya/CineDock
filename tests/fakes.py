@@ -236,13 +236,22 @@ class FakeTelegram:
     async def get_entity(self, ref):
         return types.SimpleNamespace(username="Bot", id=7)
 
-    async def iter_messages(self, entity, limit=None, *, min_id=0, reverse=False):
+    async def iter_messages(self, entity, limit=None, *, min_id=0, reverse=False, offset_id=0, ids=None,
+                            search=None):
         """limit 计入所有读到的消息。"""
+        if ids is not None:
+            available = {message.id: message for message in self.messages}
+            for msg_id in ids:
+                if msg_id in available:
+                    yield available[msg_id]
+            return
         self.requests.append(min_id)
         ordered = sorted(self.messages, key=lambda m: m.id, reverse=not reverse)
         returned = 0
         for msg in ordered:
-            if msg.id <= min_id:
+            if msg.id <= min_id or (offset_id and msg.id >= offset_id):
+                continue
+            if search and search.casefold() not in (msg.raw_text or "").casefold():
                 continue
             if limit is not None and returned >= limit:
                 return

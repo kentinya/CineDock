@@ -147,6 +147,8 @@ CREATE TABLE IF NOT EXISTS source_fetches (
     id INTEGER PRIMARY KEY AUTOINCREMENT, -- 管理台请主进程读取来源最近的消息（监听会话只在主进程里）
     bot TEXT NOT NULL,
     max_count INTEGER NOT NULL,
+    randomize INTEGER NOT NULL DEFAULT 0,
+    before_id INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'pending', -- pending | running | done | failed
     result TEXT,                         -- 消息列表（JSON）
     error TEXT,

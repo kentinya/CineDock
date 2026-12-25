@@ -33,7 +33,7 @@ export interface IParseRulesPreview {
 }
 
 export interface ISourceMessages {
-  messages: Array<{ text: string; urls: string[]; msg_id?: string; source?: string }>;
+  messages: Array<{ text: string; urls: string[]; msg_id?: string; source?: string; date?: string | null }>;
   /** telegram：主进程实时读取；history：读取失败，用的是这个来源已经收到的消息（problem 是原因）。 */
   origin: 'telegram' | 'history';
   problem: string | null;
@@ -44,7 +44,9 @@ export const sourceApi = {
   // 这些接口会触发 Telegram 读取或 AI 起草/试解析，可能较慢，统一给 120s。
   testParse: (text: string, urls: string[], source?: string, draft?: Record<string, unknown>) =>
     post<ITestParseResp>('sources/test-parse', { text, urls, source, draft }, 120_000),
-  messages: (bot: string, limit = 10) => get<ISourceMessages>(`sources/messages${query({ bot, limit })}`, 120_000),
+  messages: (bot: string, limit = 10, randomize = false, beforeId = 0) =>
+    get<ISourceMessages>(`sources/messages${query({ bot, limit, randomize: randomize ? 'true' : undefined,
+      before_id: beforeId || undefined })}`, 120_000),
   historyTransfer: (bot: string, messages: ISourceMessages['messages']) =>
     post<{ accepted: number; duplicate: number }>('sources/history-transfer', { bot, messages }, 120_000),
   draftParseRules: (bot: string, samples: string[]) =>

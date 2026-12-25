@@ -279,6 +279,32 @@ class TestDraftPreviews(ServiceCase):
 
 
 class TestSourceMessages(ServiceCase):
+    async def test_random_source_messages_sample_from_a_larger_telegram_batch(self):
+        self.store.heartbeat("source", status="connected")
+        request_data = []
+
+        class Source:
+            async def recent(self, bot, limit, *, before_id=0):
+                raise AssertionError("随机读取应该调用 random_history")
+
+            async def random_history(self, bot, limit, *, seen):
+                request_data.append((bot, limit, seen("@bot:2")))
+                return [{"text": f"{bot} 消息 {i}", "urls": [], "msg_id": str(i)} for i in range(1, 6)]
+
+        async def main_process():
+            while not (requests := self.store.claim_source_fetches()):
+                await asyncio.sleep(0.05)
+            self.assertTrue(requests[0]["randomize"])
+            self.assertEqual(requests[0]["before_id"], 0)
+            await _serve_fetch(self.store, Source(), requests[0])
+
+        result, _ = await asyncio.gather(self.service.source_messages("@bot", 5, randomize=True), main_process())
+        self.assertEqual(request_data, [("@bot", 5, False)])
+        self.assertEqual(result["origin"], "telegram")
+        self.assertEqual(len(result["messages"]), 5)
+        ids = [int(item["msg_id"]) for item in result["messages"]]
+        self.assertEqual(ids, sorted(ids))
+
     async def test_main_process_reads_the_channel_when_it_is_connected(self):
         self.store.heartbeat("source", status="connected")
 

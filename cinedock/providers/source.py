@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 import time
 from typing import Any, Awaitable, Callable
 
@@ -260,22 +261,68 @@ class TelegramUserbotSource:
         self.backfilled += total
         return total
 
-
-    async def recent(self, target: str, limit: int = 10) -> list[dict]:
-        """来源最近的消息（新的在前，跳过服务消息与空消息），供管理台生成识别规则。"""
+    async def _history_entity(self, target: str):
         if not (self._client and self._authorized):
             raise RuntimeError("监听会话还没有连上 Telegram")
-        target = target.strip()
-        entity = await self._client.get_entity(telegram.peer(target))
+        return await self._client.get_entity(telegram.peer(target.strip()))
+
+    async def recent(self, target: str, limit: int = 10, *, before_id: int = 0) -> list[dict]:
+        """按时间倒序读一页。offset_id 不包含上一页最后一条消息。"""
+        entity = await self._history_entity(target)
         out = []
-        async for msg in self._client.iter_messages(entity, limit=limit * 3):
-            if getattr(msg, "action", None) or not (msg.raw_text or "").strip():
-                continue
-            out.append({"text": msg.raw_text, "urls": _extract_urls(msg), "msg_id": str(msg.id),
-                        "source": _entity_name(entity)})
-            if len(out) >= limit:
-                break
+        async for msg in self._client.iter_messages(entity, limit=limit * 3, offset_id=before_id):
+            if item := _history_item(entity, msg):
+                out.append(item)
+                if len(out) >= limit:
+                    break
         return out
+
+    async def random_history(self, target: str, limit: int, *, seen: Callable[[str], bool]) -> list[dict]:
+        """按 Telegram 来源可见首尾 ID 抽样。最多查 1000 个随机位置，空洞多时允许少返回。"""
+        entity = await self._history_entity(target)
+        source = _entity_name(entity)
+        found = {}
+        latest = await anext(self._client.iter_messages(entity, limit=1), None)
+        if latest is None:
+            return []
+        oldest = await anext(self._client.iter_messages(entity, limit=1, reverse=True), None)
+        if oldest is None:
+            return []
+        span = range(oldest.id, latest.id + 1)
+        ids = random.sample(span, min(len(span), max(300, limit * 10)))
+        # 先排除入过队的消息，按 Telethon 每批最多 100 个 ID 读取，够数即停。
+        ids = [mid for mid in ids if not seen(f"{source}:{mid}")]
+        for start in range(0, len(ids), 100):
+            if start:
+                await asyncio.sleep(1)
+            batch = ids[start:start + 100]
+            async for msg in self._client.iter_messages(entity, ids=batch):
+                if item := _history_item(entity, msg):
+                    found[msg.id] = item
+            if len(found) >= limit:
+                break
+        selected = random.sample(list(found), min(limit, len(found)))
+        return [found[mid] for mid in sorted(selected)]
+
+    async def search_history(self, target: str, query: str, limit: int = 100) -> list[dict]:
+        """在 Telegram 来源内搜索历史消息，返回与管理台历史消息相同的轻量结构。"""
+        entity = await self._history_entity(target)
+        out, seen = [], set()
+        async for msg in self._client.iter_messages(entity, search=query, limit=max(1, int(limit))):
+            item = _history_item(entity, msg)
+            if not item or item["msg_id"] in seen:
+                continue
+            seen.add(item["msg_id"])
+            out.append(item)
+        return out
+
+
+def _history_item(entity, msg) -> dict | None:
+    if msg is None or getattr(msg, "action", None) or not (getattr(msg, "raw_text", "") or "").strip():
+        return None
+    date = getattr(msg, "date", None)
+    return {"text": msg.raw_text, "urls": _extract_urls(msg), "msg_id": str(msg.id),
+            "source": _entity_name(entity), "date": date.isoformat() if date else None}
 
 
 def _settings() -> tuple[str, str, dict | None]:

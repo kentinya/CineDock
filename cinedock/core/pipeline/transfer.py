@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 import time
 
-from .. import runtime, works
+from .. import runtime, tracking, works
 from ..contracts import (
     AlreadyStored,
     NeedsManual,
@@ -82,6 +82,10 @@ class _TransferMixin(_DeliveryMixin):
     async def _prepare_transfer(self, ctx: PipelineContext, storage, provider_name: str) -> bool:
         """第一次执行：占位、去重，列出分享并把清单落库。返回 False 表示这次不发送（任务已落库）。"""
         ns = ctx.ns("storage")
+        if not tracking.restrict_episodes(ctx):
+            ctx.state = TaskState.SKIPPED
+            self.store.save_task(ctx)
+            return False
         if self.services.require_inventory and not (ctx.parsed and (ctx.parsed.share_code or ctx.parsed.ed2k)):
             ctx.state = TaskState.SKIPPED
             ctx.log("仅接受 115 分享或 ed2k 离线下载")

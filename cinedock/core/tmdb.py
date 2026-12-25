@@ -178,7 +178,8 @@ def tv_details(tv_id: int, *, language: str, timeout: float) -> dict:
     """剧集条目的季列表（季号与集数），供订阅时选择季与填写总集数。"""
     def load():
         data = _request(f"/tv/{int(tv_id)}", {"language": language}, timeout=timeout)
-        return {"id": data.get("id"), "name": data.get("name"), "poster_path": data.get("poster_path"),
+        return {"id": data.get("id"), "name": data.get("name"), "original_name": data.get("original_name"),
+                "poster_path": data.get("poster_path"),
                 "first_air_date": data.get("first_air_date"), "status": data.get("status"),
                 "genre_ids": [g["id"] for g in data.get("genres") or [] if isinstance(g, dict) and type(g.get("id")) is int],
                 "seasons": [{"season": s.get("season_number"), "episodes": s.get("episode_count"),

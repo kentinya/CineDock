@@ -241,8 +241,8 @@ def normalize_config(data: Any) -> dict[str, Any]:
             rule["decision"] = "default"
         for obsolete in ("forward", "bot_notify", "subscriptions_only", "preferences"):
             rule.pop(obsolete, None)
-    for obsolete in ("organizer", "episode_tracker", "update_check", "daily_report", "failure_explainer",
-                     "local_library", "telegraph_links"):
+    for obsolete in ("organizer", "update_check", "daily_report", "failure_explainer",
+                     "local_library"):
         cfg["plugins"].pop(obsolete, None)
     for obsolete in ("history", "advice", "suggest_auto"):
         cfg["ai"].pop(obsolete, None)
