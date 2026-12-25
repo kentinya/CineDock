@@ -48,7 +48,7 @@ flowchart LR
 
 ## 快速开始
 
-推荐使用 **Docker Compose v2.24 或更新版本**。从源码构建，Web 管理台与后台 Worker 共用一个镜像和数据卷。
+推荐使用 **Docker Compose v2.24 或更新版本**。以下步骤从源码构建；也可以[使用 Release 预构建镜像](docs/usage.md#使用发布镜像)。Web 管理台与后台 Worker 共用一个镜像和数据卷。
 
 ### 1. 启动管理台
 
