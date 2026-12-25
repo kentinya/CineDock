@@ -48,7 +48,7 @@ flowchart LR
 
 ## 快速开始
 
-推荐使用 **Docker Compose v2.24 或更新版本**。以下步骤从源码构建；也可以[使用 Release 预构建镜像](docs/usage.md#使用发布镜像)。Web 管理台与后台 Worker 共用一个镜像和数据卷。
+推荐使用 **Docker Compose v2.24 或更新版本**。默认使用 [GitHub Release](https://github.com/kentinya/CineDock/releases) 提供的 Docker 镜像，无需本地编译。Web 管理台和后台 Worker 共用一个镜像和数据卷。
 
 ### 1. 启动管理台
 
@@ -56,7 +56,8 @@ flowchart LR
 git clone https://github.com/kentinya/CineDock.git
 cd CineDock
 cp .env.example .env
-docker compose build web
+printf '\nCINEDOCK_IMAGE=ghcr.io/kentinya/cinedock:v0.1.0\n' >> .env
+docker pull ghcr.io/kentinya/cinedock:v0.1.0
 docker compose up -d --no-build web
 ```
 
@@ -76,12 +77,18 @@ docker compose up -d --no-build web
 
 ### 3. 启动后台
 
-```sh
-# 仅使用 RSS 时跳过此行
-docker compose run --rm --no-deps worker python -m cinedock.login
+如果使用 Telegram，首次启动后台前先登录个人账号。仅使用 RSS 时跳过登录。
 
+```sh
+docker compose run --rm --no-deps worker python -m cinedock.login
+```
+
+用步骤 1 已拉取的镜像启动后台，不用重新构建：
+
+```sh
 docker compose up -d --no-build worker
 docker compose ps
+docker compose logs --tail=50 worker
 ```
 
 RSS 首轮只记录基线，后续更新才会入队。文件保存在 `指定目录/.cinedock-<任务ID>/原文件名`；部分客户端会隐藏点号开头的目录。
@@ -91,6 +98,7 @@ RSS 首轮只记录基线，后续更新才会入队。文件保存在 `指定�
 
 ## 使用指南
 
+- [更新发布镜像或改用源码构建](docs/usage.md#使用发布镜像)
 - [接收规则](docs/usage.md#接收规则)：RSS 轮询、查重条件和 115 核验。
 - [追剧补全](docs/usage.md#追剧补全)：先预览缺集，再按需启用定时搜索。
 - [从改名前的版本升级](docs/usage.md#从改名前的版本升级)：迁移数据库和数据卷，保留原有去重记录。
