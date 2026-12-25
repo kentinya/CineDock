@@ -6,16 +6,23 @@
 
 每次发布 [GitHub Release](https://github.com/kentinya/CineDock/releases)，[Docker image 工作流](https://github.com/kentinya/CineDock/actions/workflows/docker-release.yml)都会构建 `linux/amd64` 和 `linux/arm64` 镜像，并推送到 `ghcr.io/kentinya/cinedock`。建议使用 `v1.2.3` 一类的版本标签。正式版同时更新 `latest`；预发布版（例如 `v1.2.3-rc.1`）只推送自己的标签。手动运行工作流可验证构建，不会推送镜像。
 
-首次推送后，仓库维护者需要在 GHCR 的 **Package settings → Change visibility** 将新包设为 **Public**，之后就能匿名拉取。
+公开镜像无需登录即可拉取。首次部署请按 [快速开始](../README.md#快速开始) 启动管理台、配置来源，再启动后台 Worker。
 
-部署时，在 `.env` 设置 `CINEDOCK_IMAGE=ghcr.io/kentinya/cinedock:v1.2.3`，并把示例版本换成实际 Release 标签。先拉取同一镜像，再用现有 Compose 文件启动服务：
+### 更新镜像
+
+选择要升级的 Release 标签，拉取对应镜像，并将部署目录 `.env` 中的 `CINEDOCK_IMAGE` 改为同一个镜像地址。然后重建容器，不删除数据卷：
 
 ```sh
-docker pull ghcr.io/kentinya/cinedock:v1.2.3
-docker compose up -d --no-build web
+docker pull ghcr.io/kentinya/cinedock:v0.1.0  # 将 v0.1.0 换成目标版本
+docker compose up -d --no-build web worker
+docker compose ps
 ```
 
-按[快速开始](../README.md#快速开始)配置管理台，需要 Telegram 时完成登录，再执行 `docker compose up -d --no-build worker`。升级时先拉取新版、修改 `.env`，然后执行 `docker compose up -d --no-build`；原有数据卷保持不变。使用固定版本标签比跟随 `latest` 更容易回滚。
+Web 和 Worker 应一起更新，使用同一个版本。固定版本标签比跟随 `latest` 更方便回滚。
+
+### 从源码构建
+
+如需运行尚未发布的代码，请移除 `.env` 中的 `CINEDOCK_IMAGE`（若已导出同名环境变量，也要取消设置），然后运行 `docker compose build web`。之后按快速开始的步骤启动 Web 和 Worker。
 
 ## 接收规则
 
