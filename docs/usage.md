@@ -2,6 +2,21 @@
 
 [返回项目首页](../README.md)
 
+## 使用发布镜像
+
+每次发布 [GitHub Release](https://github.com/kentinya/CineDock/releases)，[Docker image 工作流](https://github.com/kentinya/CineDock/actions/workflows/docker-release.yml)都会构建 `linux/amd64` 和 `linux/arm64` 镜像，并推送到 `ghcr.io/kentinya/cinedock`。建议使用 `v1.2.3` 一类的版本标签。正式版同时更新 `latest`；预发布版（例如 `v1.2.3-rc.1`）只推送自己的标签。手动运行工作流可验证构建，不会推送镜像。
+
+首次推送后，仓库维护者需要在 GHCR 的 **Package settings → Change visibility** 将新包设为 **Public**，之后就能匿名拉取。
+
+部署时，在 `.env` 设置 `CINEDOCK_IMAGE=ghcr.io/kentinya/cinedock:v1.2.3`，并把示例版本换成实际 Release 标签。先拉取同一镜像，再用现有 Compose 文件启动服务：
+
+```sh
+docker pull ghcr.io/kentinya/cinedock:v1.2.3
+docker compose up -d --no-build web
+```
+
+按[快速开始](../README.md#快速开始)配置管理台，需要 Telegram 时完成登录，再执行 `docker compose up -d --no-build worker`。升级时先拉取新版、修改 `.env`，然后执行 `docker compose up -d --no-build`；原有数据卷保持不变。使用固定版本标签比跟随 `latest` 更容易回滚。
+
 ## 接收规则
 
 - **Telegram**：可从消息正文、链接及复制按钮识别资源，也支持提取 Telegraph 文章里的资源链接。已登录的个人账号可在「设置 → 监听来源」选择「读取历史并转存」，预览后勾选需要补录的消息。

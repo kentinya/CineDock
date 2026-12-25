@@ -1,7 +1,7 @@
-# 使用当前仓库构建 web 和 worker。
+# 默认从当前仓库构建 web 和 worker；CINEDOCK_IMAGE 可指定已拉取的发布镜像。
 services:
   worker:
-    image: cinedock:local
+    image: ${CINEDOCK_IMAGE:-cinedock:local}
     pull_policy: never
     build: .
     init: true
@@ -24,7 +24,7 @@ services:
     stop_grace_period: 120s
 
   web:
-    image: cinedock:local
+    image: ${CINEDOCK_IMAGE:-cinedock:local}
     pull_policy: never
     build: .
     init: true
