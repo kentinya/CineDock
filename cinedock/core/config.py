@@ -95,7 +95,7 @@ def to_file(cfg: dict) -> dict:
 FILE_HEADER = (
     "# CineDock 配置，由管理台「设置」页维护，也可以直接编辑（保存后自动生效）。\n"
     "# system：系统配置；plugins.<插件名>：插件开关（enabled）与插件设置。\n"
-    "# 密钥（AI / TMDB key、Telegram、控制 Bot、Web 密码）不在这里，在管理台「设置」中填写。\n"
+    "# 密钥（AI / TMDB key、Telegram、RSS 地址、Web 密码等）不在这里，在管理台「设置」中填写。\n"
 )
 
 
@@ -157,6 +157,7 @@ def merge_config(base: dict, override: dict) -> dict:
 
 
 MAX_SOURCE_BOTS = 50  # 一张来源卡片最多填几个来源
+RSS_SOURCE_ID = re.compile(r"rss:[a-z0-9_]{1,96}")
 
 
 def source_bots(source: dict) -> list[str]:
@@ -270,7 +271,17 @@ def normalize_config(data: Any) -> dict[str, Any]:
                 source["bot"] = value[0]  # 只有一个时写成字符串，与以前的配置一致
         elif type(value) is not str or not value.strip():
             raise ValueError(f"{label} 缺少 bot")
+        if "name" in source:
+            name = source["name"]
+            if not isinstance(name, str) or len(name.strip()) > 100:
+                raise ValueError(f"{label}.name 必须是 100 字以内的名称")
+            if name.strip():
+                source["name"] = name.strip()
+            else:
+                del source["name"]
         for bot in source_bots(source):
+            if bot.lower().startswith("rss:") and not RSS_SOURCE_ID.fullmatch(bot.lower()):
+                raise ValueError(f"{label} 的 RSS 标识只支持英文字母、数字和下划线")
             if bot.lower() in bots:
                 raise ValueError(f"来源 {bot} 重复：一个来源只能出现在一张卡片里")
             bots.add(bot.lower())

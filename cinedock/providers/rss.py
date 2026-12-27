@@ -1,17 +1,15 @@
-"""RSS/Atom 与 Telegram 走同一个 emit，私有订阅地址只在进程环境中读取。"""
+"""RSS/Atom 与 Telegram 走同一个 emit。"""
 from __future__ import annotations
 
 import asyncio
 import hashlib
 import io
 import logging
-import os
-import re
 from html.parser import HTMLParser
 
-from ..core.config import source_bots
 from ..core.contracts import RawMessage
 from ..core.io import read_capped
+from ..core.rss_subscriptions import source_names, subscription_url
 
 log = logging.getLogger("cinedock.rss")
 
@@ -76,16 +74,20 @@ async def poll(store, emit, source, url):
 async def listen_rss(pipeline, emit):
     async def run_one(source):
         try:
-            key = "RSS_" + source[4:].upper() + "_URL"
-            if not re.fullmatch(r"rss:[a-z0-9_]+", source) or not os.getenv(key):
-                log.warning("请检查 RSS 标识和对应的订阅地址环境变量")
+            url = subscription_url(source)
+            if not url:
+                log.warning("订阅 %s 未设置地址，请在管理台填写", source)
                 return
-            await poll(pipeline.store, emit, source, os.environ[key])
+
+            async def emit_current(raw):
+                # 拉取期间可能删掉来源或替换地址。旧条目不能按已经变化的来源规则入队。
+                if (source in source_names(pipeline.cfg["sources"]) and subscription_url(source) == url):
+                    await emit(raw)
+
+            await poll(pipeline.store, emit_current, source, url)
         except Exception as exc:
             log.warning("订阅 %s 拉取失败，稍后重试 (%s)", source, type(exc).__name__)
 
     while True:
-        names = {name.lower() for rule in pipeline.cfg["sources"] for name in source_bots(rule)
-                 if name.lower().startswith("rss:")}
-        await asyncio.gather(*(run_one(name) for name in names))
+        await asyncio.gather(*(run_one(name) for name in source_names(pipeline.cfg["sources"])))
         await asyncio.sleep(300)

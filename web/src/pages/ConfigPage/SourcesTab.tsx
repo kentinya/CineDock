@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { ChevronDown, History, Plus, Radio, Regex, ScanSearch, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { ChevronDown, History, Plus, Radio, Regex, Rss, ScanSearch, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { EmptyState } from '@/components/app/EmptyState';
 import { Field } from '@/components/app/Field';
 import { Panel } from '@/components/app/Panel';
 import { Select } from '@/components/app/Select';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { approvalLabels, PARSE_RULE_FIELDS, PARSE_RULE_LABELS, SLOT_LABELS } from '@/lib/status';
 import { cn } from '@/lib/utils';
 import { obj, prune, rows, strings, text, type Obj } from '@/lib/values';
@@ -12,7 +13,7 @@ import { LinesField, ListInput } from './fields';
 import { HistoryDialog } from './HistoryDialog';
 import { ParseRulesDialog } from './ParseRulesDialog';
 import { ParseTestDialog } from './ParseTestDialog';
-import { APPROVAL_OPTIONS, botValue, providerLabel, sourceBots, type Catalog } from './shared';
+import { APPROVAL_OPTIONS, botValue, isRssSource, providerLabel, sourceBots, type Catalog } from './shared';
 
 const SHORT_SLOT_HINTS: Record<string, Record<string, string>> = {
   parser: {
@@ -26,6 +27,8 @@ const MAIN_SLOTS = ['parser'];
 // 来源卡片的本地稳定 key 计数器（不入库；后端严格校验未知键，不能把 id 写进配置）。
 let sourceCardSeq = 0;
 const nextSourceCardId = () => `source-card-${++sourceCardSeq}`;
+const newRssSource = () => 'rss:feed_' + Array.from(crypto.getRandomValues(new Uint8Array(8)), b =>
+  b.toString(16).padStart(2, '0')).join('');
 
 interface SourceCardProps {
   index: number;
@@ -40,11 +43,17 @@ interface SourceCardProps {
   onToggle: () => void;
   onChange: (patch: Obj) => void;
   onRemove: () => void;
+  rssUrls: Record<string, string>;
+  rssUrlsSet: string[];
+  onRssUrlChange: (name: string, url: string) => void;
 }
 
-function SourceCard({ index, source, defaults, aliases, catalog, collapsible, expanded, open, onExpandToggle, onToggle, onChange, onRemove }: SourceCardProps) {
+function SourceCard({ index, source, defaults, aliases, catalog, collapsible, expanded, open, onExpandToggle, onToggle, onChange, onRemove,
+  rssUrls, rssUrlsSet, onRssUrlChange }: SourceCardProps) {
   const bots = sourceBots(source);
-  const name = bots.join('、');
+  const rssBots = bots.filter(isRssSource);
+  const singleRss = bots.length === 1 && rssBots.length === 1;
+  const name = text(source.name).trim() || (singleRss && /^rss:feed_[a-f0-9]{16}$/.test(bots[0]) ? 'RSS 订阅' : bots.join('、'));
   const filters = obj(source.filters);
   const mode = text(source.approval_mode || defaults.approval_mode);
   const saveTo = text(source.save_to || defaults.save_to);
@@ -54,7 +63,7 @@ function SourceCard({ index, source, defaults, aliases, catalog, collapsible, ex
   const [rulesOpen, setRulesOpen] = useState(false);
   const [testing, setTesting] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const telegramBots = bots.filter(bot => bot.trim() && !bot.toLowerCase().startsWith('rss:'));
+  const telegramBots = bots.filter(bot => !isRssSource(bot));
   const overrides = Number(strings(filters.must_have).length > 0) + Number(strings(filters.block_keywords).length > 0);
   const setFilter = (key: string, list: string[]) => {
     const next = prune({ ...filters, [key]: list.length ? list : undefined });
@@ -66,7 +75,7 @@ function SourceCard({ index, source, defaults, aliases, catalog, collapsible, ex
 
   return (
     <Panel
-      icon={Radio}
+      icon={singleRss ? Rss : Radio}
       title={(
         <span className="inline-flex flex-wrap items-center gap-2">
           <span>{name || <span className="text-muted-foreground">未命名来源</span>}</span>
@@ -97,12 +106,32 @@ function SourceCard({ index, source, defaults, aliases, catalog, collapsible, ex
       {expanded ? (
         <>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            <Field label="Telegram 或 RSS 来源" className="md:col-span-2 xl:col-span-3" hint={bots.length > 1 ? `这 ${bots.length} 个来源共用这张卡片的设置。` : undefined}>
-              <ListInput
-                id={`source-${index}`} placeholder="@resource_bot, rss:film"
-                value={bots} onChange={list => onChange({ bot: botValue(list) })}
-              />
-            </Field>
+            {singleRss ? (
+              <Field label="订阅名称（可选）" className="md:col-span-2 xl:col-span-3">
+                <Input value={text(source.name)} maxLength={100} placeholder="例如：电影订阅"
+                  onChange={e => onChange({ name: e.target.value || undefined })} />
+              </Field>
+            ) : (
+              <Field label={rssBots.length ? 'Telegram 和 RSS 来源' : 'Telegram 频道或 Bot'}
+                className="md:col-span-2 xl:col-span-3" hint={bots.length > 1 ? `这 ${bots.length} 个来源共用这张卡片的设置。` : undefined}>
+                <ListInput id={`source-${index}`} placeholder="@resource_bot"
+                  value={bots} onChange={list => onChange({ bot: botValue(list) })} />
+              </Field>
+            )}
+            {rssBots.map(bot => {
+              const key = bot.toLowerCase();
+              const saved = rssUrlsSet.includes(key);
+              return (
+                <Field key={bot} label={singleRss ? 'RSS / Atom 订阅地址' : `订阅地址（${bot}）`}
+                  className="md:col-span-2 xl:col-span-3" extra={saved ? '已设置' : undefined}
+                  hint={saved ? '地址不会回显；留空保留，粘贴新地址可替换。' : '粘贴 HTTP 或 HTTPS 订阅地址，在页面底部保存。首次拉取只记录已有条目。'}>
+                  <Input id={singleRss ? `source-${index}` : undefined} type="password" inputMode="url"
+                    autoComplete="new-password" value={rssUrls[key] ?? ''}
+                    placeholder={saved ? '输入新地址以替换' : 'https://example.com/feed.xml'}
+                    onChange={e => onRssUrlChange(key, e.target.value)} />
+                </Field>
+              );
+            })}
             <Field label="确认方式">
               <Select
                 value={text(source.approval_mode)}
@@ -203,9 +232,12 @@ interface SourcesTabProps {
   config: Obj;
   catalog: Catalog | null;
   update: (key: string, value: unknown) => void;
+  rssUrls: Record<string, string>;
+  rssUrlsSet: string[];
+  onRssUrlChange: (name: string, url: string) => void;
 }
 
-export function SourcesTab({ config, catalog, update }: SourcesTabProps) {
+export function SourcesTab({ config, catalog, update, rssUrls, rssUrlsSet, onRssUrlChange }: SourcesTabProps) {
   const sources = rows(config.sources);
   const defaults = obj(config.defaults);
   const aliases = Object.keys(obj(config.save_dirs));
@@ -225,9 +257,10 @@ export function SourcesTab({ config, catalog, update }: SourcesTabProps) {
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set([0]));
   const [open, setOpen] = useState<Set<number>>(new Set());
   const engines = { parser: text(defaults.parser) || 'regex' };
-  const add = () => {
+  const add = (kind: 'telegram' | 'rss') => {
     const index = sources.length;
-    update('sources', [...sources, { bot: '', save_to: defaults.save_to, approval_mode: defaults.approval_mode ?? 'manual', ...engines }]);
+    const bot = kind === 'rss' ? newRssSource() : '';
+    update('sources', [...sources, { bot, save_to: defaults.save_to, approval_mode: defaults.approval_mode ?? 'manual', ...engines }]);
     setExpanded(prev => new Set([...prev, index]));
     requestAnimationFrame(() => {
       const input = document.getElementById(`source-${index}`);
@@ -251,16 +284,22 @@ export function SourcesTab({ config, catalog, update }: SourcesTabProps) {
     if (next.has(index)) next.delete(index); else next.add(index);
     return next;
   });
+  const addButtons = (
+    <>
+      <Button variant="outline" onClick={() => add('telegram')}><Plus />添加 Telegram 来源</Button>
+      <Button onClick={() => add('rss')}><Rss />添加 RSS 订阅</Button>
+    </>
+  );
 
   if (!sources.length) {
     return (
       <EmptyState
         icon={Radio}
         title="还没有监听来源"
-        description="填写 Telegram 频道、Bot 或 RSS 标识。rss:film 对应 .env 中的 RSS_FILM_URL。"
+        description="添加 Telegram 频道、Bot 或直接粘贴 RSS / Atom 订阅地址。"
         action={(
           <div className="flex flex-wrap justify-center gap-2">
-            <Button onClick={add}><Plus />添加来源</Button>
+            {addButtons}
           </div>
         )}
         className="bg-card"
@@ -274,8 +313,8 @@ export function SourcesTab({ config, catalog, update }: SourcesTabProps) {
         <p className="text-[13px] leading-6 text-muted-foreground">
           共 <b className="font-semibold tabular-nums text-foreground">{sources.reduce((n, s) => n + Math.max(sourceBots(s).length, 1), 0)}</b> 个来源。每张卡片可以单独设置确认方式与保存位置，一张卡片可以填多个来源、共用它的设置；未设置的项沿用「基础」中的默认规则。
         </p>
-        <div className="flex shrink-0 gap-2 self-start sm:self-auto">
-          <Button onClick={add}><Plus />添加来源</Button>
+        <div className="flex shrink-0 flex-wrap gap-2 self-start sm:self-auto">
+          {addButtons}
         </div>
       </div>
       {sources.map((source, i) => (
@@ -293,6 +332,9 @@ export function SourcesTab({ config, catalog, update }: SourcesTabProps) {
           onToggle={() => toggle(i)}
           onChange={patch => update('sources', sources.map((s, n) => (n === i ? prune({ ...s, ...patch }) : s)))}
           onRemove={() => remove(i)}
+          rssUrls={rssUrls}
+          rssUrlsSet={rssUrlsSet}
+          onRssUrlChange={onRssUrlChange}
         />
       ))}
     </div>

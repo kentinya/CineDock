@@ -1,4 +1,4 @@
-"""密钥：AI 接口 / TMDB 的 key、Telegram API、代理密码、Web 登录密码。
+"""密钥：AI 接口 / TMDB 的 key、Telegram API、代理密码、RSS 地址、Web 登录密码。
 
 存放在 data/secrets.json（权限 600），不进配置文件，配置原文与接口返回里都看不到；管理台只能
 设置、替换或清除，读不回原值。Web 登录密码只存 PBKDF2 摘要。
@@ -18,6 +18,8 @@ import tempfile
 import threading
 from pathlib import Path
 from typing import Any, Iterator
+
+from .config import RSS_SOURCE_ID
 
 # 名称 → 管理台显示的名称
 NAMES = {
@@ -102,9 +104,9 @@ class SecretStore:
             self._reload()
             return {name: bool(self._data["values"].get(name)) for name in NAMES}
 
-    def update(self, changes: dict[str, str | None]) -> None:
+    def update(self, changes: dict[str, str | None], *, rss: bool = False) -> None:
         """设置或清除（值为空）；web_password 传明文，保存摘要。全部校验通过才一起生效，有一项不合格就都不改。"""
-        unknown = set(changes) - set(NAMES)
+        unknown = {name for name in changes if name not in NAMES and not (rss and RSS_SOURCE_ID.fullmatch(name))}
         if unknown:
             raise ValueError(f"未知的密钥：{'、'.join(sorted(unknown))}")
         with self._lock:
@@ -112,7 +114,7 @@ class SecretStore:
             values = dict(self._data["values"])
             for name, value in changes.items():
                 if value is not None and type(value) is not str:
-                    raise ValueError(f"{NAMES[name]}必须是字符串")
+                    raise ValueError(f"{NAMES.get(name, 'RSS 订阅地址')}必须是字符串")
                 value = (value or "").strip()
                 if name == "telegram_api_id" and value and not value.isdecimal():
                     raise ValueError("Telegram API ID 必须是数字")

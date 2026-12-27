@@ -5,8 +5,8 @@ import { configApi, type ISaveSectionsResp } from '@/api/config';
 import { confirmDialog } from '@/lib/confirm';
 import type { IConfigResponse, IExtension, ISecretStatus } from '@/lib/types';
 import { errorMessage } from '@/lib/utils';
-import { equal, getPath, obj, setPath, type Obj } from '@/lib/values';
-import { URL_SECRETS, clearSecrets, describeConfigError, dirNamesFrom, normalizeUrl } from './shared';
+import { equal, getPath, obj, rows, setPath, type Obj } from '@/lib/values';
+import { URL_SECRETS, clearSecrets, describeConfigError, dirNamesFrom, normalizeUrl, sourceBots } from './shared';
 
 /**
  * 设置页与插件页共用的配置草稿：读取配置、在本地改、只提交改动的配置块（带版本号，避免覆盖别处的修改）。
@@ -22,6 +22,8 @@ export function useConfigDraft(keys: string[]) {
   const [dirNames, setDirNames] = useState<Record<string, string>>({ '0': '根目录' });
   /** 改了接口地址时填的新密钥（name → 值），保存配置后再写入：后端会先清除旧地址的密钥。 */
   const [pendingSecrets, setPendingSecrets] = useState<Record<string, string>>({});
+  // RSS 地址只写，不混入 config 或识别预览草稿。
+  const [rssUrls, setRssUrls] = useState<Record<string, string>>({});
 
   const apply = useCallback((r: IConfigResponse) => {
     setData(r);
@@ -29,6 +31,7 @@ export function useConfigDraft(keys: string[]) {
     setErrors([]);
     setLoadError('');
     setPendingSecrets({});
+    setRssUrls({});
     setDirNames((prev) => ({ ...prev, ...dirNamesFrom(r.config, r.save_dir_paths ?? {}) }));
   }, []);
   useEffect(() => {
@@ -43,26 +46,40 @@ export function useConfigDraft(keys: string[]) {
     try { apply(await configApi.get()); } catch (e) { setLoadError(errorMessage(e, '配置加载失败')); }
   };
 
-  const changed = (path: string) => data !== null && !equal(getPath(config, path), getPath(data.config, path));
-  const dirtyKeys = data ? keys.filter((k) => !equal(config[k], data.config[k])) : [];
+  const rssChanges = Object.fromEntries(Object.entries(rssUrls).map(([name, url]) => [name, url.trim()]).filter(([, url]) => url));
+  const changed = (path: string) => data !== null && (
+    (path === 'sources' && Object.keys(rssChanges).length > 0) || !equal(getPath(config, path), getPath(data.config, path))
+  );
+  const dirtyKeys = keys.filter(changed);
   const dirty = dirtyKeys.length > 0;
   useLeaveGuard(dirty);
 
-  const update = (key: string, value: unknown) => setConfig((c) => ({ ...c, [key]: value }));
+  const update = (key: string, value: unknown) => {
+    if (key === 'sources') {
+      const kept = new Set(rows(value).flatMap(sourceBots).map(name => name.toLowerCase()));
+      setRssUrls(prev => Object.fromEntries(Object.entries(prev).filter(([name]) => kept.has(name))));
+    }
+    setConfig((c) => ({ ...c, [key]: value }));
+  };
   const setField = (key: string, name: string, value: unknown) =>
     setConfig((c) => ({ ...c, [key]: { ...obj(c[key]), [name]: value } }));
   /** 撤销修改；paths 可以是顶层键，也可以是 plugins.<名> 这样的路径。 */
   const restore = (paths: string[]) => {
     if (!data) return;
     setConfig((c) => paths.reduce((acc, path) => setPath(acc, path, structuredClone(getPath(data.config, path))), c));
+    if (paths.includes('sources')) setRssUrls({});
     setErrors([]);
   };
   const setSecrets = (secrets: ISecretStatus) => setData((d) => (d ? { ...d, secrets } : d));
   const setPendingSecret = (name: string, value: string) => setPendingSecrets((prev) => ({ ...prev, [name]: value }));
+  const setRssUrl = (name: string, url: string) => setRssUrls(prev => ({ ...prev, [name]: url }));
 
   /** 保存成功后：已保存的配置与版本号换成新的，后端因地址变更清除的密钥标为未设置。 */
   const commit = (r: ISaveSectionsResp) => {
-    setData((d) => (d ? { ...d, config: r.config, revision: r.revision, secrets: clearSecrets(d.secrets, r.cleared_secrets ?? []) } : d));
+    setData((d) => (d ? {
+      ...d, config: r.config, revision: r.revision, rss_urls_set: r.rss_urls_set,
+      secrets: clearSecrets(d.secrets, r.cleared_secrets ?? []),
+    } : d));
   };
 
   /** 保存本页所有改动；successText 是成功提示。 */
@@ -84,10 +101,11 @@ export function useConfigDraft(keys: string[]) {
     setBusy(true);
     try {
       await configApi.validate(config);
-      const r = await configApi.saveSections(Object.fromEntries(dirtyKeys.map((k) => [k, config[k]])), data.revision);
+      const r = await configApi.saveSections(Object.fromEntries(dirtyKeys.map((k) => [k, config[k]])), data.revision, rssChanges);
       commit(r);
       setConfig(r.config);
       setErrors([]);
+      setRssUrls({});
       // 新地址的密钥：配置保存（旧密钥清除）之后再写入
       const fresh = Object.fromEntries(moved.map((x) => [x.secret, pendingSecrets[x.secret]?.trim() ?? '']).filter(([, v]) => v));
       setPendingSecrets({});
@@ -154,6 +172,7 @@ export function useConfigDraft(keys: string[]) {
     reload, save, applySections, toggleExtension, setSecrets,
     dirNames, rememberDir: (id: string, name: string) => setDirNames((prev) => ({ ...prev, [id]: name })),
     pendingSecrets, setPendingSecret,
+    rssUrls, setRssUrl,
   };
 }
 

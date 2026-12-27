@@ -6,7 +6,7 @@ services:
     build: .
     init: true
     restart: unless-stopped
-    # .env 包含 Jellyfin 凭据与 RSS 地址，不要公开。
+    # .env 可能包含 Jellyfin 凭据，不要公开。
     env_file:
       - path: .env
         required: false

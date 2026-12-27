@@ -70,7 +70,7 @@ docker compose up -d --no-build web
 | **设置 → 115 网盘 / 基础** | 登录 115，配置接收目录。首次建议使用单独的测试目录，并选择人工确认。 |
 | **设置 → Jellyfin** | 填写服务器地址和 API Key，按需选择要用于查重的媒体库。地址须能从容器内访问；容器里的 `127.0.0.1` 不是宿主机。 |
 | **设置 → AI 与 TMDB** | 填写 TMDB 密钥；如选用 AI 识别，再配置兼容 OpenAI 的接口、密钥和模型。 |
-| **设置 → 监听来源** | 添加 Telegram 频道或 Bot；添加 RSS 则填 `rss:film`，并在 `.env` 中填好 `RSS_FILM_URL`。 |
+| **设置 → 监听来源** | 添加 Telegram 频道或 Bot，或点「添加 RSS 订阅」粘贴 RSS / Atom 地址，点击页面底部的「保存并生效」。RSS 不用改 `.env`。 |
 | **设置 → Telegram** | 仅在使用 Telegram 时配置个人账号的 API ID 和 API Hash，保存后执行下方登录命令。 |
 
 如修改了 `.env`，重新创建已启动的容器以加载新配置，例如执行 `docker compose up -d --no-build --force-recreate web`。

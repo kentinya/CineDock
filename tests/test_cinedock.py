@@ -1,9 +1,11 @@
 import asyncio
+import os
 import time
 from unittest.mock import AsyncMock, patch
 
 import httpx2
 
+from cinedock.core import secret_store
 from cinedock.core.contracts import Decision, TaskState
 from cinedock.core.pipeline import Pipeline
 from cinedock.core.registry import discover
@@ -136,6 +138,18 @@ class TestCineDock(PipelineCase):
         self.assertEqual(len(received), 1)
         self.assertIn("S01E02", received[0].text)
         self.assertIn("https://115.com/s/abc", received[0].urls)
+
+    async def test_rss_worker_uses_saved_url_before_legacy_env(self):
+        self.pl.apply_config({**self.pl.cfg, "sources": [{"bot": ["rss:film", "@bot"]}, {"bot": "RSS:TV"}]})
+        emit = AsyncMock()
+        with (secret_store.override(**{"rss:film": "https://example.com/saved"}),
+              patch.dict(os.environ, {"RSS_FILM_URL": "https://example.com/old", "RSS_TV_URL": "https://example.com/tv"}),
+              patch.object(rss, "poll", new_callable=AsyncMock) as poll,
+              patch.object(rss.asyncio, "sleep", side_effect=asyncio.CancelledError)):
+            with self.assertRaises(asyncio.CancelledError):
+                await rss.listen_rss(self.pl, emit)
+        feeds = {call.args[2]: call.args[3] for call in poll.await_args_list}
+        self.assertEqual(feeds, {"rss:film": "https://example.com/saved", "rss:tv": "https://example.com/tv"})
 
     async def test_jellyfin_paging(self):
         def reply(request):

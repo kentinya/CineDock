@@ -10,7 +10,7 @@ import copy
 import logging
 from typing import Any
 
-from .. import filelock, runtime, secret_store
+from .. import filelock, rss_subscriptions, runtime, secret_store
 from ..config import config_revision, system_keys, load_config, normalize_config, write_config
 from .base import ConflictError, ServiceBase
 
@@ -39,11 +39,13 @@ class SettingsMixin(ServiceBase):
         """跨进程互斥修改配置文件。"""
         return filelock.exclusive(self.config_path)
 
-    async def save_config(self, config: dict[str, Any], *, expected_revision: str | None = None) -> dict[str, Any]:
+    async def save_config(self, config: dict[str, Any], *, expected_revision: str | None = None,
+                          rss_urls: Any = None) -> dict[str, Any]:
         """校验并原子写入配置，返回 {config, revision, cleared_secrets}。
 
         expected_revision 是调用方读取配置时的版本号：期间配置已被别处修改时抛 ConflictError。
         改了 AI 或 TMDB 的接口地址、代理地址时，原来的密钥一并清除（cleared_secrets 列出清除了哪些）。
+        rss_urls 是同次提交中的私有地址，不进入配置文件与配置快照。
         """
         config = self.check_config(config)
         # 新写入的插件设置必须对应已安装的插件（防止写错名字）；删除插件后留下的旧设置不拦着保存
@@ -58,7 +60,20 @@ class SettingsMixin(ServiceBase):
                     raise ConflictError("配置文件当前无效，先修复原始文件；不会覆盖损坏的配置") from None
                 if expected_revision is not None and expected_revision != config_revision(current):
                     raise ConflictError("配置已被其他页面或进程修改，请重新加载后再保存")
-                write_config(self.config_path, config)
+                changes = self._rss_changes(current, config, rss_urls)
+                secrets = secret_store.current()
+                previous = {}
+                if changes:
+                    if secrets is None:
+                        raise ConflictError("当前进程没有加载密钥文件")
+                    previous = {name: secrets.get(name) for name in changes}
+                    secrets.update(changes, rss=True)
+                try:
+                    write_config(self.config_path, config)
+                except Exception:
+                    if previous and secrets is not None:
+                        secrets.update(previous, rss=True)
+                    raise
                 cfg_seq = self.store.record_active_config(config_revision(config))
             cleared = [key for section, field, key in _KEY_FOR_URL
                        if config[section][field] != current[section][field] and secret_store.get(key)]
@@ -68,7 +83,7 @@ class SettingsMixin(ServiceBase):
             self.pipeline.apply_config(config, authoritative=True, config_seq=cfg_seq)
         return {"config": config, "revision": config_revision(config), "cleared_secrets": cleared}
 
-    async def save_config_sections(self, sections: Any, revision: str) -> dict[str, Any]:
+    async def save_config_sections(self, sections: Any, revision: str, *, rss_urls: Any = None) -> dict[str, Any]:
         """设置页按块保存：只替换给出的配置块（system 下的顶层项或 plugins），按读取时的版本号防止覆盖。"""
         if not isinstance(sections, dict):
             raise ValueError("sections 必须是配置块对象")
@@ -77,7 +92,24 @@ class SettingsMixin(ServiceBase):
             raise ValueError(f"包含未声明的配置模块：{'、'.join(sorted(unknown))}")
         if self.pipeline.config_error:
             raise ConflictError("配置文件当前无效，先修复原始文件；不会覆盖损坏的配置")
-        return await self.save_config({**self.get_config(), **sections}, expected_revision=revision)
+        return await self.save_config({**self.get_config(), **sections}, expected_revision=revision, rss_urls=rss_urls)
+
+    @staticmethod
+    def _rss_changes(current: dict, config: dict, urls: Any) -> dict[str, str | None]:
+        old = rss_subscriptions.source_names(current["sources"])
+        active = rss_subscriptions.source_names(config["sources"])
+        urls = {} if urls is None else urls
+        if not isinstance(urls, dict) or set(urls) - active:
+            raise ValueError("sources 中的 RSS 地址只能填写给当前配置中的 RSS 订阅")
+        changes = {name: rss_subscriptions.validate_url(url) for name, url in urls.items()}
+        if any(name not in changes and not rss_subscriptions.subscription_url(name) for name in active - old):
+            raise ValueError("sources 中新增的 RSS 订阅需要填写地址")
+        return {**changes, **{name: None for name in old - active if secret_store.get(name)}}
+
+    @staticmethod
+    def rss_urls_set(config: dict) -> list[str]:
+        return sorted(name for name in rss_subscriptions.source_names(config["sources"])
+                      if rss_subscriptions.subscription_url(name))
 
     async def update_config(self, change) -> dict[str, Any]:
         """读取当前配置、交给 change 修改后保存（按读取时的版本号，期间被别处改过就报冲突）。"""

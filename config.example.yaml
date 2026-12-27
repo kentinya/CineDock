@@ -11,7 +11,7 @@ system:
     save_to: 默认
   sources:
     - bot: "@example_channel"
-    - bot: "rss:film"  # 地址由 RSS_FILM_URL 提供
+    # RSS / Atom 订阅在管理台「设置 → 监听来源」添加。
 plugins:
   jellyfin: {enabled: true}
   tmdb_enrich: {enabled: true}

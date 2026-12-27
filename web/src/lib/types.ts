@@ -165,6 +165,7 @@ export type ISecretStatus = Record<string, { label: string; set: boolean }>;
 export interface IConfigResponse {
   revision: string;
   secrets: ISecretStatus;
+  rss_urls_set: string[];
   extensions: IExtensionCatalog;
   config: Record<string, unknown>;
   /** 保存目录别名 → 网盘里的真实路径（后台转存时记录，还没记录的别名没有这一项）。 */

@@ -13,6 +13,7 @@ export const APPROVAL_HINTS: Record<string, string> = {
 /** 来源卡片上的来源：bot 可以是一个，也可以是多个（共用这张卡片的设置）。 */
 export const sourceBots = (source: Obj): string[] =>
   (Array.isArray(source.bot) ? source.bot : [source.bot]).map(v => text(v).trim()).filter(Boolean);
+export const isRssSource = (name: string) => name.toLowerCase().startsWith('rss:');
 /** 写回卡片：一个时写成字符串（与以前的配置一致），多个时写成列表。 */
 export const botValue = (bots: string[]): string | string[] => (bots.length === 1 ? bots[0] : bots.length ? bots : '');
 /** 能力实现的中文名；未知实现回退到目录里的 label，再回退到内部名。 */

@@ -117,6 +117,69 @@ class TestConfigBlocks(WebCase):
             self.assertEqual(self.client.get('/api/storage/dirs',params={'cid':cid}).status_code,422)
 
 
+class TestRssSettings(WebCase):
+    SOURCE = {"bot": "rss:film", "name": "电影订阅", "parser": "regex"}
+    URL = "https://example.com/feed.xml?token=private-rss-token"
+
+    def save_rss(self, sources, urls=None, revision=None):
+        if revision is None:
+            revision = self.client.get("/api/config").json()["revision"]
+        return self.client.patch("/api/config/sections", json={
+            "revision": revision, "sections": {"sources": sources}, "rss_urls": urls,
+        })
+
+    def test_add_replace_and_remove_without_env(self):
+        response = self.save_rss([self.SOURCE, {"bot": "@channel"}], {"rss:film": " " + self.URL})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["rss_urls_set"], ["rss:film"])
+        self.assertEqual(response.json()["config"]["sources"][0], self.SOURCE)
+        self.assertEqual(self.app.state.pipeline.rule_for("rss:film")["parser"], "regex")
+
+        secrets_path = self.root / "secrets.json"
+        independent_reader = secret_store.SecretStore(secrets_path)
+        self.assertEqual(independent_reader.get("rss:film"), self.URL)
+        self.assertEqual(secrets_path.stat().st_mode & 0o777, 0o600)
+        fetched = self.client.get("/api/config")
+        self.assertEqual(fetched.json()["rss_urls_set"], ["rss:film"])
+        snapshot = self.app.state.store.config_snapshot(fetched.json()["revision"])
+        for content in (response.text, fetched.text, self.config_path.read_text(), json.dumps(snapshot)):
+            self.assertNotIn("private-rss-token", content)
+
+        # 修改地址不需要更改来源标识或规则，已打开的后台密钥存储也会热加载。
+        replaced = self.save_rss([self.SOURCE, {"bot": "@channel"}], {"rss:film": "http://rsshub:1200/feed"})
+        self.assertEqual(replaced.status_code, 200, replaced.text)
+        self.assertEqual(replaced.json()["config"]["sources"][0], self.SOURCE)
+        self.assertEqual(independent_reader.get("rss:film"), "http://rsshub:1200/feed")
+        self.assertEqual(self.save_rss([{"bot": "@channel"}]).json()["rss_urls_set"], [])
+        self.assertIsNone(independent_reader.get("rss:film"))
+
+    def test_reject_missing_invalid_or_unrelated_urls_without_writing(self):
+        before = self.config_path.read_bytes()
+        for urls in (None, {"rss:film": "file:///tmp/feed?token=private-rss-token"},
+                     {"rss:film": "https://"}, {"rss:typo": self.URL}, self.URL):
+            with self.subTest(urls=urls):
+                response = self.save_rss([self.SOURCE], urls)
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertNotIn("private-rss-token", response.text)
+                self.assertEqual(self.config_path.read_bytes(), before)
+                self.assertFalse((self.root / "secrets.json").exists())
+
+    def test_stale_configuration_does_not_replace_url(self):
+        first = self.save_rss([self.SOURCE], {"rss:film": self.URL}).json()
+        sources = [{**self.SOURCE, "name": "已更名"}]
+        self.assertEqual(self.save_rss(sources).status_code, 200)
+        response = self.save_rss([self.SOURCE], {"rss:film": "https://example.com/new"}, first["revision"])
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(secret_store.get("rss:film"), self.URL)
+
+    def test_config_write_failure_rolls_back_url_change(self):
+        first = self.save_rss([self.SOURCE], {"rss:film": self.URL}).json()
+        with patch("cinedock.core.service.settings.write_config", side_effect=OSError("cannot write config")):
+            with self.assertRaisesRegex(OSError, "cannot write config"):
+                self.save_rss([self.SOURCE], {"rss:film": "https://example.com/new"}, first["revision"])
+        self.assertEqual(secret_store.get("rss:film"), self.URL)
+
+
 class TestSettingsApi(WebCase):
     SECRETS = {"tmdb_api_key": "tmdb-key"}
 

@@ -75,7 +75,8 @@ export default function SettingsPage() {
             />
           </TabsContent>
           <TabsContent value="sources">
-            <SourcesTab config={config} catalog={catalog} update={update} />
+            <SourcesTab config={config} catalog={catalog} update={update}
+              rssUrls={draft.rssUrls} rssUrlsSet={data.rss_urls_set ?? []} onRssUrlChange={draft.setRssUrl} />
           </TabsContent>
           <TabsContent value="advanced">
             <RecognitionTab config={config} setField={setField} />
