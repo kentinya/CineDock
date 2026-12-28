@@ -142,7 +142,7 @@ class TestTrackingFlow(PipelineCase):
         settings = self.pipeline_live.cfg["plugins"][NAME]
         settings.update(tmdb_ids="300,100,200", max_series=1)
         show = self.enterContext(patch("cinedock.plugins.episode_tracker.inspect_show"))
-        show.side_effect = lambda tv_id, *_: ({"id": tv_id}, set())
+        show.side_effect = lambda tv_id, *_: ({"id": tv_id, "title": f"剧 {tv_id}"}, set())
 
         async def ids():
             report, _ = await inspect_library(preview=True)
@@ -184,13 +184,14 @@ class TestTrackerAPI(WebCase):
         store = self.app.state.store
         services = self.app.state.pipeline.services
         store.state_set(NAME, "cursor", 9)
+        store.state_set(NAME, "preview_cursor", {"tmdb_ids": "", "after": 20})
         known = [{"work": {"tmdb": f"tv:{i}"}, "season": 1} for i in range(1, 46)]
         self.enterContext(patch.object(services, "external_library_view",
                                        return_value={"episode_unavailable": False, "snaps": []}))
         self.enterContext(patch.object(services, "known_series", return_value=known))
         self.enterContext(patch.object(tmdb, "api_key", return_value="test"))
         self.enterContext(patch("cinedock.plugins.episode_tracker.inspect_show",
-                                side_effect=lambda tv_id, *_: ({"id": tv_id}, set())))
+                                side_effect=lambda tv_id, *_: ({"id": tv_id, "title": f"剧 {tv_id}"}, set())))
 
         def check(start, end, next_cursor, restart=False):
             path = "/api/episode-tracker/preview" + ("?restart=true" if restart else "")
@@ -209,6 +210,51 @@ class TestTrackerAPI(WebCase):
         self.assertEqual(store.state_get(NAME, "cursor"), 9)
         self.assertIsNone(store.state_get(NAME, "scan_requested"))
         self.assertIsNone(store.state_get(NAME, "last_result"))
+
+    def test_export_includes_all_batches_and_untruncated_gaps_after_last_batch(self):
+        services = self.app.state.pipeline.services
+        known = [{"work": {"tmdb": f"tv:{i}"}, "season": 1} for i in range(1, 22)]
+        self.enterContext(patch.object(services, "external_library_view",
+                                       return_value={"episode_unavailable": False, "snaps": []}))
+        self.enterContext(patch.object(services, "known_series", return_value=known))
+        self.enterContext(patch.object(tmdb, "api_key", return_value="test"))
+        failing = {2, 21}
+
+        def inspect(tv_id, *_):
+            if tv_id in failing:
+                raise TimeoutError()
+            missing = {1: {(1, ep) for ep in range(1, 28, 2)}, 21: {(2, 4), (2, 5)}}
+            return {"id": tv_id, "title": f"示例剧 {tv_id}"}, missing.get(tv_id, set())
+
+        show = self.enterContext(patch("cinedock.plugins.episode_tracker.inspect_show", side_effect=inspect))
+        preview = "/api/episode-tracker/preview"
+        export = preview + "/export"
+        self.assertIsNone(self.client.post(preview).json()["export"])
+        self.assertEqual(self.client.get(export).status_code, 409)
+        failed = self.client.post(preview).json()
+        self.assertEqual(failed["next"], 20)
+        self.assertIsNone(failed["export"])
+
+        failing.remove(21)
+        last = self.client.post(preview).json()
+        self.assertEqual(last["next"], 0)
+        summary = last["export"]
+        self.assertEqual(summary, {"date": last["date"], "checked": 20, "total": 21, "missing": 16})
+        show.reset_mock()
+        self.assertEqual(self.client.get("/api/episode-tracker/status").json()["preview_export"], summary)
+        result = self.client.get(export)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.headers["content-type"], "text/plain; charset=utf-8")
+        self.assertIn("attachment", result.headers["content-disposition"])
+        self.assertIn("示例剧 1（TMDB 1）", result.text)
+        self.assertIn("E25、E27", result.text)
+        self.assertIn("示例剧 21（TMDB 21）\n  第 2 季 · E04-E05", result.text)
+        self.assertIn("查询失败或未覆盖（TMDB ID）：2\n", result.text)
+        self.assertNotIn("示例剧 3（", result.text)
+        show.assert_not_called()
+
+        self.assertIsNone(self.client.post(preview + "?restart=true").json()["export"])
+        self.assertEqual(self.client.get(export).status_code, 409)
 
     def test_off_by_default_and_preview_is_read_only(self):
         config = self.client.get("/api/config").json()["config"]

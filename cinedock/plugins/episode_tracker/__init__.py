@@ -85,12 +85,60 @@ async def inspect_show(tv_id, known, today):
 
 def _preview_start(ids, specified, progress):
     """按上次最后一个 TMDB ID 续查，避免库存前面增删剧目导致重复或跳过。"""
-    if not progress or progress["tmdb_ids"] != specified:
+    # 旧版游标没有前面几批的结果，必须重新查一轮才能导出完整清单。
+    if not progress or progress.get("after") is None or "results" not in progress or progress["tmdb_ids"] != specified:
         return 0
     last = progress["after"]
     if specified:  # 指定列表保留用户顺序，改过列表会从头开始
         return ids.index(last) + 1 if last in ids else 0
     return bisect_right(ids, last)
+
+
+def _save_preview(state, report, ids, selected, specified, results, gaps):
+    if not selected:
+        state.delete("preview_cursor")
+        return None
+    if not report["shows"]:
+        # 整批失败不记入已检查结果；若是新一轮，则清掉上一轮。
+        if report["start"] == 1:
+            state.delete("preview_cursor")
+        return None
+
+    for show in report["shows"]:
+        key = str(show["id"])
+        results[key] = {"title": show["title"], "gaps": sorted(gaps[show["id"]])}
+    summary = None
+    if not report["next"]:
+        # 按末批的剧目范围整理：库存可能在批次之间增删。
+        results = {str(tv_id): results.get(str(tv_id)) for tv_id in ids}
+        checked = [row for row in results.values() if row is not None]
+        summary = {"date": report["date"], "checked": len(checked), "total": len(ids),
+                   "missing": sum(len(row["gaps"]) for row in checked)}
+    state.set("preview_cursor", {"tmdb_ids": specified, "after": selected[-1] if summary is None else None,
+                                 "results": results, "export": summary})
+    return summary
+
+
+def preview_export_text(preview):
+    summary = preview["export"]
+    lines = [
+        f"缺集清单 · {summary['date']}",
+        f"已检查 {summary['checked']} / {summary['total']} 部 · 缺 {summary['missing']} 集",
+    ]
+    unchecked = [key for key, row in preview["results"].items() if row is None]
+    if unchecked:
+        lines.append("查询失败或未覆盖（TMDB ID）：" + "、".join(unchecked))
+    for tv_id, row in preview["results"].items():
+        if not row or not row["gaps"]:
+            continue
+        title = " ".join(row["title"].split())
+        lines.extend(["", f"{title}（TMDB {tv_id}）"])
+        seasons = {}
+        for season, episode in row["gaps"]:
+            seasons.setdefault(season, []).append(episode)
+        for season, episodes in seasons.items():
+            lines.append(f"  第 {season} 季 · {format_episodes(episodes, limit=len(episodes))}")
+    return "\n".join(lines) + "\n"
 
 
 async def inspect_library(cursor=0, *, preview=False, restart=False):
@@ -140,10 +188,8 @@ async def inspect_library(cursor=0, *, preview=False, restart=False):
         if selected and not report["shows"]:
             # TMDB 整批失败时，保留原检查位置供重试。
             report["next"] = cursor
-        elif report["next"]:
-            state.set("preview_cursor", {"tmdb_ids": opts["tmdb_ids"], "after": selected[-1]})
-        else:
-            state.delete("preview_cursor")
+        report["export"] = _save_preview(state, report, ids, selected, opts["tmdb_ids"],
+                                         progress["results"] if cursor else {}, gaps)
     return report, gaps
 
 

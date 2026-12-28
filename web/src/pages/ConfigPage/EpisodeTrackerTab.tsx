@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ListChecks, Tv } from 'lucide-react';
+import { Download, ListChecks, Tv } from 'lucide-react';
 import { toast } from 'sonner';
-import { episodeTrackerApi, type EpisodePreview, type EpisodeReport } from '@/api/episodeTracker';
+import { episodeTrackerApi, type EpisodeExport, type EpisodePreview, type EpisodeReport } from '@/api/episodeTracker';
 import { Field } from '@/components/app/Field';
 import { Panel } from '@/components/app/Panel';
 import { Button } from '@/components/ui/button';
@@ -24,6 +24,7 @@ export function EpisodeTrackerTab({ config, update, busy }: {
   const [status, setStatus] = useState('');
   const [last, setLast] = useState<EpisodeReport | null>(null);
   const [preview, setPreview] = useState<EpisodePreview | null>(null);
+  const [roundExport, setRoundExport] = useState<EpisodeExport | null>(null);
   const [checking, setChecking] = useState(false);
   const running = status === '检查中' || status === '等待后台接收';
   useEffect(() => {
@@ -34,6 +35,7 @@ export function EpisodeTrackerTab({ config, update, busy }: {
         if (active) {
           setStatus(data.status);
           setLast(data.result);
+          setRoundExport(data.preview_export);
         }
       } catch (e) {
         if (active) setStatus(errorMessage(e, '读取追剧状态失败'));
@@ -47,7 +49,9 @@ export function EpisodeTrackerTab({ config, update, busy }: {
     setChecking(true);
     try {
       if (action !== 'scan') {
-        setPreview(await episodeTrackerApi.preview(action === 'restart'));
+        const result = await episodeTrackerApi.preview(action === 'restart');
+        setPreview(result);
+        setRoundExport(result.export);
       } else {
         await episodeTrackerApi.scan();
         setPreview(null);
@@ -87,9 +91,20 @@ export function EpisodeTrackerTab({ config, update, busy }: {
           <Button variant="ghost" disabled={busy || checking || running} onClick={() => void run('restart')}>从头查缺集</Button>
           <Button disabled={!enabled || busy || checking || running} onClick={() => void run('scan')}>立即搜索并补集</Button>
           <span className="text-xs text-muted-foreground" role="status">
-            {busy ? '请先保存修改' : checking ? '正在请求…' : running ? status : '每次只查下一批，查完一轮后从头开始。预览不会转存，进度与自动补集独立。'}
+            {busy ? '请先保存修改' : checking ? '正在请求…' : running ? status : '每次只查下一批，查完一轮可导出整轮缺集。预览不会转存，进度与自动补集独立。'}
           </span>
         </div>
+        {roundExport && !checking && (
+          <div className="flex flex-wrap items-center gap-3">
+            <Button asChild size="sm" variant="outline">
+              <a href={episodeTrackerApi.exportUrl}><Download />导出整轮缺集</a>
+            </Button>
+            <span className="text-xs text-muted-foreground">
+              {roundExport.date} · 已检查 {roundExport.checked} / {roundExport.total} 部 · 缺 {roundExport.missing} 集
+              {roundExport.checked < roundExport.total && ' · 未查到结果的剧目会在清单中标注'}
+            </span>
+          </div>
+        )}
       </Panel>
       <Panel icon={ListChecks} title={preview ? '缺集预览' : '最近一次补集检查'} description={status ? '后台状态 · ' + status : undefined}
         actions={preview && last ? <Button size="sm" variant="outline" onClick={() => setPreview(null)}>查看后台结果</Button> : null}>

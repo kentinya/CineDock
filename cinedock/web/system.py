@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 
 from .auth import is_authenticated
 from .realtime import event_stream
@@ -31,8 +31,21 @@ def router(service, store, bus, *, log_file: Path) -> APIRouter:
     @api.get("/api/episode-tracker/status")
     async def episode_status():
         state = service.pipeline.services.state("episode_tracker")
+        preview = state.get("preview_cursor", {})
         return {"status": "等待后台接收" if state.get("scan_requested") else state.get("status", ""),
-                "result": state.get("last_result")}
+                "result": state.get("last_result"), "preview_export": preview.get("export")}
+
+    @api.get("/api/episode-tracker/preview/export")
+    async def export_episodes():
+        from ..plugins.episode_tracker import preview_export_text
+        state = service.pipeline.services.state("episode_tracker")
+        preview = state.get("preview_cursor", {})
+        if not (summary := preview.get("export")):
+            raise HTTPException(status_code=409, detail="请先查完本轮缺集")
+        return PlainTextResponse(preview_export_text(preview), headers={
+            "Content-Disposition": f'attachment; filename="missing-episodes-{summary["date"]}.txt"',
+            "Cache-Control": "no-store",
+        })
 
     preview_lock = asyncio.Lock()
 
