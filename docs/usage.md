@@ -13,7 +13,7 @@
 选择要升级的 Release 标签，拉取对应镜像，并将部署目录 `.env` 中的 `CINEDOCK_IMAGE` 改为同一个镜像地址。然后重建容器，不删除数据卷：
 
 ```sh
-docker pull ghcr.io/kentinya/cinedock:v0.1.1  # 将 v0.1.1 换成目标版本
+docker pull ghcr.io/kentinya/cinedock:v0.1.2  # 将 v0.1.2 换成目标版本
 docker compose up -d --no-build web worker
 docker compose ps
 ```

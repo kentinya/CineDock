@@ -56,8 +56,8 @@ flowchart LR
 git clone https://github.com/kentinya/CineDock.git
 cd CineDock
 cp .env.example .env
-printf '\nCINEDOCK_IMAGE=ghcr.io/kentinya/cinedock:v0.1.1\n' >> .env
-docker pull ghcr.io/kentinya/cinedock:v0.1.1
+printf '\nCINEDOCK_IMAGE=ghcr.io/kentinya/cinedock:v0.1.2\n' >> .env
+docker pull ghcr.io/kentinya/cinedock:v0.1.2
 docker compose up -d --no-build web
 ```
 
