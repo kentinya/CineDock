@@ -487,6 +487,35 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.execute(b)).state, TaskState.SKIPPED)
         self.assertEqual([x[3] for x in self.cloud.receives()], [['500', '501']])
 
+    async def test_numbered_episodes_with_promos_skip_when_jellyfin_has_all(self):
+        title = '人民的名义'
+        listing = [f'{title} {ep:02d}.mp4' for ep in range(1, 56)]
+        self.cloud.add_share('share', *listing, '【更多电视剧集下载请访问 www.BPHDTV.com】.MKV')
+
+        def task():
+            ctx = self.task(title=title, episodes=range(1, 56))
+            ctx.parsed.year = 2017
+            ctx.parsed.raw_fields['tmdbid'] = 71100
+            self.store.save_task(ctx)
+            return ctx
+
+        series = {'work': works.identity(title, 2017, 71100, 'tv'), 'season': 1, 'episodes': list(range(1, 56))}
+        view = {'movies': [], 'series': [series], 'movie_unavailable': False, 'episode_unavailable': False}
+        with patch.object(self.pipeline, 'external_library_view', return_value=view):
+            duplicate = await self.execute(task())
+        self.assertEqual(duplicate.state, TaskState.SKIPPED)
+        self.assertIn('55 集均已入库', duplicate.trail[-1])
+        self.assertFalse(self.cloud.receives())
+        self.assertFalse(any(call[0] == 'mkdir' for call in self.cloud.calls))
+
+        # 如果库存只缺第 55 集，只存这一集；不重存已在库的集，也不接收广告。
+        series['episodes'].pop()
+        with patch.object(self.pipeline, 'external_library_view', return_value=view):
+            done = await self.execute(task())
+        self.assertEqual(done.state, TaskState.DONE)
+        self.assertEqual(done.result['saved_files'], [listing[-1]])
+        self.assertEqual([x[3] for x in self.cloud.receives()], [['554']])
+
     def path_of(self, fid):
         parts = []
         while fid in self.cloud.items and fid != 1:  # 1 = 默认目录
@@ -1990,7 +2019,7 @@ class TestStorageEpisodeSelection(unittest.TestCase):
         from cinedock.core.contracts import NeedsManual
         parsed = ParsedResource(media_type="tv", episodes=[9])
         with self.assertRaises(NeedsManual):
-            _select_video_items([{"id": "1", "name": "video.mkv"}], parsed)
+            _select_video_items([self.ITEMS[1], {"id": "4", "name": "video.mkv"}], parsed, stored=[[1, 9]])
 
     def test_all_stored_raises_already_stored(self):
         from cinedock.core.contracts import AlreadyStored
@@ -2014,6 +2043,15 @@ class TestStorageEpisodeSelection(unittest.TestCase):
         with self.assertRaises(NeedsManual):
             _select_video_items([{"id": "a", "name": "Film.CD1.mkv", "size": 9_000},
                                  {"id": "b", "name": "Film.CD2.mkv", "size": 8_000}], movie)
+
+    def test_movie_never_selects_an_explicit_ad_even_if_it_is_large(self):
+        from cinedock.core.contracts import NeedsManual
+        parsed = ParsedResource(media_type="movie")
+        movie = {"id": "m", "name": "Film.mkv", "size": 2 << 30}
+        advert = {"id": "a", "name": "广告视频.mp4", "size": 10 << 30}
+        self.assertEqual(_select_video_items([advert, movie], parsed)["files"], [movie])
+        with self.assertRaisesRegex(NeedsManual, "未找到正片"):
+            _select_video_items([advert], parsed)
 
     def test_disc_named_after_its_bundled_extras_is_still_the_movie(self):
         # 原盘文件名列出附带内容：「花絮中字」

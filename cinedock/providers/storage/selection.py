@@ -10,6 +10,7 @@ from ...core.media import (
     episode_of,
     is_episodic,
     is_extra,
+    is_promo,
     is_video,
     pairs_text,
     parse_episodes_in_filename,
@@ -59,6 +60,7 @@ def _select_video_items(video_items: list[dict], parsed, *, stored=(), scope: st
     """
     hints = hints or {}
     episodic = is_episodic(parsed, tmdb_ns)
+    video_items = [x for x in video_items if not is_promo(x.get('name', ''))]
     videos = [x for x in video_items if not is_extra(x.get('name', ''))]
     if not videos and not episodic:
         # 原盘、合集的文件名常列出附带内容（如「花絮中字」）：分享里总有正片，按文件名全像花絮时改按大小判断
@@ -216,6 +218,8 @@ def describe_share(share_fs, parsed, *, max_dirs: int = DESCRIBE_MAX_DIRS,
             raise
         listed += 1
         for item in entries:
+            if is_promo(item.get('name', '')):
+                continue  # 明确的广告目录不占探测预算，也不触发深度限制
             if item.get('is_directory') or item.get('is_dir'):
                 if depth >= 3:
                     return {'status': 'issue', 'videos': len(videos), 'note': '分享目录过深，不能完整核验视频清单'}
@@ -227,6 +231,7 @@ def describe_share(share_fs, parsed, *, max_dirs: int = DESCRIBE_MAX_DIRS,
 
 def _describe_videos(videos: list[dict], parsed, *, tmdb_ns: dict | None = None) -> dict[str, Any]:
     """视频清单 → 视频数、总大小、季与集及逐集清晰度（与转存同一套选集规则），选不出时 status 为 issue。"""
+    videos = [x for x in videos if not is_promo(x.get('name', ''))]
     result: dict[str, Any] = {'status': 'ok', 'videos': len(videos),
                               'size': sum(x['size'] for x in videos if type(x.get('size')) is int)}
     try:
@@ -242,6 +247,7 @@ def share_root_facts(entries: list[dict], complete: bool) -> dict[str, Any]:
     片源等（文件名），以及根目录列全时这些视频的个数与总大小（与这次要转存的对得上时卡片才用）。
     - 根目录只有预告/花絮而没有正片时，不提取预告片清晰度/版本，避免预告污染正片去重；
     - 根目录包含子目录时标记 ``has_dirs=True``，表明根目录视频数不代表整份分享的全部视频。"""
+    entries = [e for e in entries if not is_promo(e.get('name', ''))]
     has_dirs = any(
         e.get('is_dir') or e.get('is_directory')
         or (e.get('size') is None and not is_video(e.get('name', '')) and '.' not in (e.get('name') or ''))

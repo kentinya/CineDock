@@ -32,7 +32,7 @@ from ...core.contracts import (
     TransferUncertain,
 )
 from ...core.io import cancelled, run_blocking, wait_cancel
-from ...core.media import is_video
+from ...core.media import is_promo, is_video
 from ...core.registry import register
 from .cloud import CLOUD_DONE, CLOUD_EXISTS, cloud_drop, cloud_results, cloud_tasks
 from .drive import (
@@ -627,6 +627,8 @@ class P115Storage(ShareStorage):
         out = []
         def walk(cid, depth):
             for item in share_fs.iterdir(cid):
+                if is_promo(item.get('name', '')):
+                    continue
                 if item.get('is_directory') or item.get('is_dir'):
                     if depth >= max_depth:
                         raise NeedsManual('分享目录过深，不能完整核验视频清单')

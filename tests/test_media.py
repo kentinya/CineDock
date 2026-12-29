@@ -21,13 +21,19 @@ class EpisodeOfTest(unittest.TestCase):
             "[字幕组] 某番 S2 - 11v2 (1080p).mkv": (2, 11),
             "[字幕组][某番][07][1080p].mp4": (None, 7),
             "05.mkv": (None, 5),
+            "人民的名义 02.mp4": (None, 2),
+            "良医.第一季.01.mkv": (1, 1),
+            "Show_S02_103.MKV": (2, 103),
+            "广告狂人.02.mkv": (None, 2),
         }
         for name, expected in cases.items():
             with self.subTest(name=name):
                 self.assertEqual(episode_of(name), expected)
 
     def test_years_and_resolutions_are_not_episodes(self):
-        for name in ("House.1080p.03.mkv", "Movie.2023.2160p.mkv", "2021.mkv", "1080.mkv", "Movie.mkv"):
+        for name in ("House.1080p.03.mkv", "Movie.2023.2160p.mkv", "2021.mkv", "1080.mkv", "Movie.mkv",
+                     "Movie 2021.mkv", "Movie 2160.mkv", "Movie.5.1.mkv", "Show 01-02.mkv",
+                     "Show Disc 01.iso", "Show.Disc.01.mkv", "Show Season 02.mkv", "Show.02.jpg", "Show 02"):
             with self.subTest(name=name):
                 self.assertIsNone(episode_of(name)[1])
 

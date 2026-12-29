@@ -51,6 +51,26 @@ class TestShareProbe(PipelineCase):
                          ("ok", 1, list(range(1, 11)), 10, 10 * 1024 ** 3))
         self.assertEqual(self.parsed.episodes, [])  # 不改识别结果
 
+    def test_preview_and_transfer_scan_skip_banner_files_and_ad_directory(self):
+        from cinedock.providers.storage.p115 import P115Storage
+        from cinedock.providers.storage.selection import describe_share
+        names = ["人民的名义 01.mp4", "人民的名义.02.mp4"]
+        tree = {0: [share_dir(1)], 1: [share_dir(2)], 2: [share_dir(3)],
+                3: [*(share_file(name) for name in names),
+                    share_file("[ 更多高清剧集下载请访问 www.BTHDTV.com ].mkv"),
+                    {**share_dir(4), "name": "广告"}]}
+        # 广告文件夹位于递归上限，若未跳过会把整份分享判成目录过深。
+        fs = FakeShareFS(tree)
+        self.assertEqual(describe_share(fs, self.parsed, max_dirs=4),
+                         {"status": "ok", "videos": 2, "size": 200, "season": 1,
+                          "episodes": [1, 2], "pairs": [[1, 1], [1, 2]]})
+        self.assertEqual([f["name"] for f in P115Storage._collect_share_videos(FakeShareFS(tree))],
+                         names)
+
+        # 正片附带站点标签不是广告，不应因为文件名出现网址被当作垃圾丢弃。
+        tree[3].append(share_file("人民的名义.S01E03 [www.example.com].mp4"))
+        self.assertEqual(describe_share(FakeShareFS(tree), self.parsed)["episodes"], [1, 2, 3])
+
     def test_describe_share_flags_problems_before_approval(self):
         from cinedock.providers.storage.selection import describe_share
         multi = FakeShareFS({0: [share_dir(1), share_dir(2)], 1: [share_file("A.S01E01.mkv")], 2: [share_file("A.S02E01.mkv")]})

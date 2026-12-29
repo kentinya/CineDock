@@ -68,6 +68,14 @@ _EP_RE = re.compile(r'(?i)(?<![a-z0-9])EP?[ ._\-]?(\d{1,4})(?![0-9])|第\s*(\d{1
 _ANIME_EP_RE = re.compile(r'(?i)[\s_]-[\s_]*(\d{1,3})(?:v\d)?(?=[\s_\[(.]|$)|\[(\d{1,3})(?:v\d)?\]')
 # 年份与分辨率不会是集号
 _NOT_EPISODE = {480, 576, 720, 1080, 2160}
+# 「剧名 02」「剧名.第二季.02」：只在实际视频文件名里尝试，避开发行、盘号和裸区间等歧义。
+_BARE_EP_RE = re.compile(r'[\s._-]+([0-9]{1,4})$')
+_BARE_EP_PREFIX_BLOCK_RE = re.compile(
+    r'(?i)(?<![a-z0-9])(?:cd|disc|disk|part|pt|vol(?:ume)?|season|v(?:er)?|'
+    r'[xh][ .]?26[45]|\d{3,4}[pi]|[248]k|[uf]?hd|web[ ._-]?(?:dl|rip)|'
+    r'blu[ ._-]?ray|remux|\d{1,2}bit|\d{2,3}fps|aac|hevc|avc|dts|ac3)$|(?:第|碟|光盘|分卷|版本)$'
+)
+_BARE_EP_AMBIGUOUS_RE = re.compile(r'\d\s*-\s*\d+$|(?<![a-zA-Z0-9])[1-9]\.[01](?:\.[246])?$')
 
 
 def episode_of(filename: str) -> tuple[int | None, int | None]:
@@ -89,6 +97,12 @@ def episode_of(filename: str) -> tuple[int | None, int | None]:
     if stem.isdigit() and len(stem) <= 4:
         episode = int(stem)
         if episode and episode not in _NOT_EPISODE and not 1900 <= episode <= 2099:
+            return season, episode
+    if is_video(name) and not name.lower().endswith('.iso') and (tail := _BARE_EP_RE.search(stem)):
+        episode = int(tail.group(1))
+        prefix = stem[:tail.start()]
+        if (any(ch.isalpha() for ch in prefix) and _valid_ep_num(episode)
+                and not _BARE_EP_PREFIX_BLOCK_RE.search(prefix) and not _BARE_EP_AMBIGUOUS_RE.search(stem)):
             return season, episode
     return season, None
 
@@ -343,7 +357,7 @@ def parse_episodes_in_filename(filename: str) -> tuple[list[tuple[int | None, in
                 unparsed = True
         return pairs, unparsed
 
-    # 5) 回退单集识别（中文单集、动画 [05] / - 05、纯数字文件名）
+    # 5) 回退单集识别（中文单集、动画 [05] / - 05、纯数字或片名加尾号的文件名）
     s, ep = episode_of(name)
     return ([(s, ep)] if ep is not None and ep > 0 else []), False
 
@@ -469,6 +483,23 @@ _EXTRA_RE = re.compile(
 def is_extra(filename: str) -> bool:
     """样片、预告、花絮等非正片文件；不参与转存和整理。"""
     return bool(_EXTRA_RE.search(filename or ''))
+
+
+_PROMO_LABEL_RE = re.compile(
+    r'(?i)(?:广告(?:片|视频|文件)?|推广(?:片|视频|文件)?|ad(?:s|vertisement)?|promo)(?:[ ._-]*\d+)?'
+)
+_PROMO_BANNER_RE = re.compile(
+    r'(?i)^(?:更多[^】\]\n]{0,40}(?:下载|资源)[^】\]\n]{0,12})?请\s*访问\s*'
+    r'(?:https?://|www\.|[a-z0-9-]+(?:\.[a-z0-9-]+)+)'
+)
+_PROMO_SITE_RE = re.compile(r'(?i)(?:https?://|www\.)(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/[^\s【】\[\]]*)?')
+
+
+def is_promo(name: str) -> bool:
+    """只认独立广告名或推广文件名，不因正片文件名附带站点标签而过滤。"""
+    name = name or ''
+    stem = (strip_ext(name) if is_video(name) else name).strip(' \t【】[]（）()')
+    return bool(_PROMO_LABEL_RE.fullmatch(stem) or _PROMO_BANNER_RE.match(stem) or _PROMO_SITE_RE.fullmatch(stem))
 
 
 # --------------------------------------------------------------------------- #
