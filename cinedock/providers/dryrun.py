@@ -18,6 +18,7 @@ from typing import Any, Awaitable, Callable
 from ..core.contracts import PipelineContext, RawMessage
 from ..core.media import resolution_name
 from .storage.selection import ShareStorage, describe_ed2k, describe_share, ed2k_listing, file_record
+from .storage.staging import ensure_task_directory
 
 EmitFn = Callable[[RawMessage], Awaitable[None]]
 
@@ -181,9 +182,9 @@ class DryRunStorage(ShareStorage):
     async def prepare(self, ctx: PipelineContext) -> dict[str, Any]:
         listing = ed2k_listing(ctx.parsed) if ctx.parsed.ed2k and not ctx.parsed.share_code else _SampleShare(ctx.parsed).iterdir()
         selection = await self.select(ctx, listing)
-        parent, name = int(ctx.save_dir_cid), f".cinedock-{ctx.task_id}"
-        stage = next((x["id"] for x in self.drive.iterdir(parent) if x["is_dir"] and x["name"] == name), None)
-        return {"to_cid": parent, "staging_cid": stage or self.drive.mkdir(parent, name), **selection}
+        parent = int(ctx.save_dir_cid)
+        stage = ensure_task_directory(ctx, self.drive.iterdir(parent), lambda name: self.drive.mkdir(parent, name))
+        return {"to_cid": parent, "staging_cid": stage, **selection}
 
     def _landed(self, manifest: dict) -> list[dict]:
         return [file_record(x) for x in self.drive.iterdir(manifest["staging_cid"])]

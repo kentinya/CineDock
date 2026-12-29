@@ -54,6 +54,7 @@ from .selection import (
     share_root_facts,
     verified_files,
 )
+from .staging import ensure_task_directory
 
 log = logging.getLogger('cinedock.storage')
 
@@ -369,13 +370,10 @@ class P115Storage(ShareStorage):
         if len({x['name'] for x in files}) != len(files):
             raise NeedsManual('分享内视频文件重名，需人工选择后再转存')
         parent = int(ctx.save_dir_cid)
-        name = f'.cinedock-{ctx.task_id}'
         client = self._require_client()
-        matches = [x for x in list_dir(client, parent) if x['name'] == name]
-        if len(matches) > 1 or (matches and not matches[0]['is_dir']):
-            raise RuntimeError('暂存目录名称冲突，需人工处理')
-        stage = matches[0]['id'] if matches else make_dir(self._auth, client, parent, name)
-        return {'to_cid': parent, 'staging_cid': int(stage), **selection}
+        stage = ensure_task_directory(ctx, list_dir(client, parent),
+                                      lambda name: make_dir(self._auth, client, parent, name))
+        return {'to_cid': parent, 'staging_cid': stage, **selection}
 
     def _receive_sync(self, ctx: PipelineContext) -> dict[str, Any]:
         """发出一次转存（或云下载）。契约（见 TransferRejected / TransferUncertain / StorageBusy）：

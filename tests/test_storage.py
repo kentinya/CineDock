@@ -430,6 +430,39 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.cloud.items[fid]['name'], 'Show.S01E01.mkv')
         self.assertEqual(self.cloud.items[fid]['parent_id'], done.ns('storage')['manifest']['staging_cid'])
 
+    async def test_numbered_files_keep_the_series_name_in_distinct_task_directories(self):
+        title = '美顺与长生'
+        self.cloud.add_share('first', '01.mp4')
+        self.cloud.add_share('next', '01.mp4', '02.mp4')
+        first = self.task('first', title=title)
+        later = self.task('next', title=title, episodes=(1, 2))
+        for task, filename in [(first, '01.mp4'), (later, '02.mp4')]:
+            task.ns('tmdb').update(matched=True, tmdbid=286160, kind='tv')
+            self.store.save_task(task)
+            saved = await self.execute(task)
+            self.assertEqual(saved.state, TaskState.DONE)
+            self.assertEqual(saved.result['saved_files'], [filename])
+            stage = saved.result['staging_cid']
+            self.assertEqual(self.cloud.items[stage]['name'], f'{title} [tmdbid-286160] [cinedock-{task.task_id}]')
+            self.assertEqual([item['name'] for item in self.cloud.children(stage)], [filename])
+        self.assertEqual(len(self.cloud.children(1)), 2)
+
+    async def test_preparing_reuses_an_existing_directory_after_upgrade_or_title_correction(self):
+        for version, tmdbid in [('legacy', 286160), ('corrected', 286161)]:
+            with self.subTest(version=version):
+                self.cloud.add_share(version, '01.mp4')
+                task = self.task(version, title=f'更正后的片名 {version}')
+                task.ns('tmdb').update(matched=True, tmdbid=tmdbid, kind='tv')
+                self.store.save_task(task)
+                name = (f'.cinedock-{task.task_id}' if version == 'legacy' else
+                        f'更正前的片名 [cinedock-{task.task_id}]')
+                stage = self.cloud.add(Cloud.directory(0, 1, name), 1)['id']
+                saved = await self.execute(task)
+                self.assertEqual(saved.state, TaskState.DONE)
+                self.assertEqual(saved.result['staging_cid'], stage)
+                self.assertEqual(self.cloud.items[stage]['name'], name)
+        self.assertEqual(len(self.cloud.children(1)), 2)
+
     async def test_concurrent_shares_own_separate_staging_directories(self):
         self.cloud.add_share('a', 'Alpha.S01E01.mkv')
         self.cloud.add_share('b', 'Beta.S01E01.mp4')
@@ -1438,6 +1471,8 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(ctx.result['storage_verified'])
         manifest = ctx.ns('storage')['manifest']
         self.assertEqual(len(storage.drive.iterdir(int(manifest['staging_cid']))), 2)
+        self.assertEqual(storage.drive.get_attr(manifest['staging_cid'])['name'],
+                         f'剧集 [cinedock-{ctx.task_id}]')
         self.assertEqual(self.cloud.calls, [])
 
     async def test_worker_drains_parse_then_save_and_duplicate_tasks(self):
