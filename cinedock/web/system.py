@@ -1,19 +1,18 @@
 """运行概况：健康检查、检查更新、检片台概况、实时推送、运行日志与通知投递。"""
 from __future__ import annotations
 
-import asyncio
 import time
 from pathlib import Path
 
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import PlainTextResponse, StreamingResponse
 
 from .auth import is_authenticated
 from .realtime import event_stream
 
 
-def router(service, store, bus, *, log_file: Path) -> APIRouter:
+def router(service, store, bus, previews, *, log_file: Path) -> APIRouter:
     api = APIRouter()
 
     @api.get("/api/health")
@@ -29,11 +28,14 @@ def router(service, store, bus, *, log_file: Path) -> APIRouter:
         return service.dashboard()
 
     @api.get("/api/episode-tracker/status")
-    async def episode_status():
+    async def episode_status(response: Response):
+        response.headers["Cache-Control"] = "no-store"
         state = service.pipeline.services.state("episode_tracker")
-        preview = state.get("preview_cursor", {})
+        job = previews.snapshot()
+        result = job.get("result") if job else None
+        summary = result["export"] if result is not None else state.get("preview_cursor", {}).get("export")
         return {"status": "等待后台接收" if state.get("scan_requested") else state.get("status", ""),
-                "result": state.get("last_result"), "preview_export": preview.get("export")}
+                "result": state.get("last_result"), "preview_export": summary, "preview": job}
 
     @api.get("/api/episode-tracker/preview/export")
     async def export_episodes():
@@ -47,18 +49,9 @@ def router(service, store, bus, *, log_file: Path) -> APIRouter:
             "Cache-Control": "no-store",
         })
 
-    preview_lock = asyncio.Lock()
-
-    @api.post("/api/episode-tracker/preview")
-    async def preview_episodes(restart: bool = False):
-        from ..plugins.episode_tracker import inspect_library
-        if preview_lock.locked():
-            raise HTTPException(status_code=409, detail="正在查询缺集，请等待本批完成")
-        async with preview_lock:
-            service.get_config()
-            with service.pipeline.scope():
-                report, _ = await inspect_library(preview=True, restart=restart)
-                return report
+    @api.post("/api/episode-tracker/preview", status_code=202)
+    async def preview_episodes(restart: bool = False, after: str | None = None):
+        return previews.submit(restart=restart, after=after)
 
     @api.post("/api/episode-tracker/scan")
     async def scan_episodes():

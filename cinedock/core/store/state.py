@@ -18,11 +18,16 @@ class PluginStateRepository(Database):
         return json.loads(row["value"]) if row else default
 
     def state_set(self, plugin: str, key: str, value: Any) -> None:
+        self.state_set_many(plugin, {key: value})
+
+    def state_set_many(self, plugin: str, values: dict[str, Any]) -> None:
+        """原子写入同一扩展的多个状态，避免进度与结果只提交其中一项。"""
+        now = time.time()
         with self._lock, self._conn:
-            self._conn.execute(
+            self._conn.executemany(
                 "INSERT INTO plugin_state VALUES (?,?,?,?) ON CONFLICT(plugin, key) DO UPDATE SET "
                 "value=excluded.value, updated_at=excluded.updated_at",
-                (plugin, key, json.dumps(value, ensure_ascii=False), time.time()))
+                [(plugin, key, json.dumps(value, ensure_ascii=False), now) for key, value in values.items()])
 
     def state_delete(self, plugin: str, key: str) -> None:
         with self._lock, self._conn:

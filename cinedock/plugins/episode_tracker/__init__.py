@@ -94,16 +94,14 @@ def _preview_start(ids, specified, progress):
     return bisect_right(ids, last)
 
 
-def _save_preview(state, report, ids, selected, specified, results, gaps):
+def _preview_progress(progress, report, ids, selected, specified, gaps):
     if not selected:
-        state.delete("preview_cursor")
-        return None
+        return {}
     if not report["shows"]:
         # 整批失败不记入已检查结果；若是新一轮，则清掉上一轮。
-        if report["start"] == 1:
-            state.delete("preview_cursor")
-        return None
+        return progress or {}
 
+    results = dict(progress["results"]) if progress else {}
     for show in report["shows"]:
         key = str(show["id"])
         results[key] = {"title": show["title"], "gaps": sorted(gaps[show["id"]])}
@@ -114,9 +112,8 @@ def _save_preview(state, report, ids, selected, specified, results, gaps):
         checked = [row for row in results.values() if row is not None]
         summary = {"date": report["date"], "checked": len(checked), "total": len(ids),
                    "missing": sum(len(row["gaps"]) for row in checked)}
-    state.set("preview_cursor", {"tmdb_ids": specified, "after": selected[-1] if summary is None else None,
-                                 "results": results, "export": summary})
-    return summary
+    return {"tmdb_ids": specified, "after": selected[-1] if summary is None else None,
+            "results": results, "export": summary}
 
 
 def preview_export_text(preview):
@@ -141,8 +138,7 @@ def preview_export_text(preview):
     return "\n".join(lines) + "\n"
 
 
-async def inspect_library(cursor=0, *, preview=False, restart=False):
-    """预览只记录本地进度；自动补集继续使用 Worker 自己的游标。"""
+def _library_targets():
     services = runtime.services()
     view = services.external_library_view()
     if view["episode_unavailable"]:
@@ -155,21 +151,12 @@ async def inspect_library(cursor=0, *, preview=False, restart=False):
     if not ids:
         ids = sorted({int(key[3:]) for row in known if (key := row["work"].get("tmdb"))
                       and key.startswith("tv:") and key[3:].isdigit() and row["season"] > 0})
+    return known, ids, opts
+
+
+async def _inspect_batch(known, selected, total):
     today = dt.date.today()
-    report = {"date": today.isoformat(), "total": len(ids), "shows": [], "missing": 0, "found": 0, "errors": []}
-    if preview:
-        state = services.state(NAME)
-        progress = None if restart else state.get("preview_cursor")
-        cursor = _preview_start(ids, opts["tmdb_ids"], progress)
-        if cursor >= len(ids):
-            cursor = 0
-        # 最后一批只查剩余剧目，不从第一批再取剧目凑数。
-        selected = ids[cursor:cursor + opts["max_series"]]
-    else:
-        if not ids:
-            return report, {}
-        cursor %= len(ids)
-        selected = (ids[cursor:] + ids[:cursor])[:opts["max_series"]]
+    report = {"date": today.isoformat(), "total": total, "shows": [], "missing": 0, "found": 0, "errors": []}
     gaps = {}
     for tv_id in selected:
         try:
@@ -180,17 +167,38 @@ async def inspect_library(cursor=0, *, preview=False, restart=False):
         report["shows"].append(show)
         report["missing"] += len(missing)
         gaps[tv_id] = missing
-    end = cursor + len(selected)
-    report["next"] = end % len(ids) if ids else 0
-    if preview:
-        report["start"] = cursor + 1 if ids else 0
-        report["end"] = end
-        if selected and not report["shows"]:
-            # TMDB 整批失败时，保留原检查位置供重试。
-            report["next"] = cursor
-        report["export"] = _save_preview(state, report, ids, selected, opts["tmdb_ids"],
-                                         progress["results"] if cursor else {}, gaps)
     return report, gaps
+
+
+async def inspect_library(cursor=0):
+    """自动补集继续使用 Worker 自己的游标。"""
+    known, ids, opts = _library_targets()
+    cursor = cursor % len(ids) if ids else 0
+    selected = (ids[cursor:] + ids[:cursor])[:opts["max_series"]]
+    report, gaps = await _inspect_batch(known, selected, len(ids))
+    if ids:
+        report["next"] = (cursor + len(selected)) % len(ids)
+    return report, gaps
+
+
+async def inspect_preview(progress, *, restart=False):
+    """只计算预览结果与下一游标，由调用方在同一事务中保存。"""
+    known, ids, opts = _library_targets()
+    cursor = 0 if restart else _preview_start(ids, opts["tmdb_ids"], progress)
+    if cursor >= len(ids):
+        cursor = 0
+    # 最后一批只查剩余剧目，不从第一批再取剧目凑数。
+    selected = ids[cursor:cursor + opts["max_series"]]
+    report, gaps = await _inspect_batch(known, selected, len(ids))
+    end = cursor + len(selected)
+    next_cursor = end % len(ids) if ids else 0
+    # TMDB 整批失败时，保留原检查位置供重试。
+    if selected and not report["shows"]:
+        next_cursor = cursor
+    report.update(start=cursor + 1 if ids else 0, end=end, next=next_cursor)
+    progress = _preview_progress(progress if cursor else None, report, ids, selected, opts["tmdb_ids"], gaps)
+    report["export"] = progress.get("export")
+    return report, progress
 
 
 def paused():

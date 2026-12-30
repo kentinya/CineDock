@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
+import threading
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import AsyncMock, patch
 
 from cinedock.core import tmdb, works
 from cinedock.core.registry import discover
 from cinedock.core.contracts import TaskState
-from cinedock.plugins.episode_tracker import NAME, candidate, inspect_library
+from cinedock.plugins.episode_tracker import NAME, candidate, inspect_library, inspect_preview
 from cinedock.providers.storage.selection import ShareStorage
 from tests.fakes import SHARE, WebCase, done_task, needs_web
 
@@ -143,9 +147,11 @@ class TestTrackingFlow(PipelineCase):
         settings.update(tmdb_ids="300,100,200", max_series=1)
         show = self.enterContext(patch("cinedock.plugins.episode_tracker.inspect_show"))
         show.side_effect = lambda tv_id, *_: ({"id": tv_id, "title": f"剧 {tv_id}"}, set())
+        progress = None
 
         async def ids():
-            report, _ = await inspect_library(preview=True)
+            nonlocal progress
+            report, progress = await inspect_preview(progress)
             return [show["id"] for show in report["shows"]]
 
         self.assertEqual(await ids(), [300])
@@ -180,22 +186,56 @@ class TestTrackingFlow(PipelineCase):
 
 @needs_web
 class TestTrackerAPI(WebCase):
-    def test_preview_advances_across_requests_without_moving_worker_cursor(self):
-        store = self.app.state.store
+    PREVIEW = "/api/episode-tracker/preview"
+    STATUS = "/api/episode-tracker/status"
+
+    def known_shows(self, count):
         services = self.app.state.pipeline.services
-        store.state_set(NAME, "cursor", 9)
-        store.state_set(NAME, "preview_cursor", {"tmdb_ids": "", "after": 20})
-        known = [{"work": {"tmdb": f"tv:{i}"}, "season": 1} for i in range(1, 46)]
+        known = [{"work": {"tmdb": f"tv:{i}"}, "season": 1} for i in range(1, count + 1)]
         self.enterContext(patch.object(services, "external_library_view",
                                        return_value={"episode_unavailable": False, "snaps": []}))
         self.enterContext(patch.object(services, "known_series", return_value=known))
         self.enterContext(patch.object(tmdb, "api_key", return_value="test"))
+        return known
+
+    def submit(self, *, restart=False, after=None, client=None):
+        params = {} if after is None else {"after": after}
+        if restart:
+            params["restart"] = "true"
+        response = (client or self.client).post(self.PREVIEW, params=params)
+        self.assertEqual(response.status_code, 202, response.text)
+        return response.json()
+
+    def finished(self, task_id):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            task = self.client.get(self.STATUS).json()["preview"]
+            if task["id"] == task_id and task["status"] != "running":
+                return task
+            time.sleep(0.01)
+        self.fail(f"预览任务 {task_id} 未完成")
+
+    def query(self, *, restart=False):
+        return self.finished(self.submit(restart=restart)["id"])
+
+    def reopen(self):
+        from cinedock.web import create_app
+
+        app = create_app(data_dir=self.root, frontend_dir=self.root / "frontend")
+        return type(self.client)(app, base_url=str(self.client.base_url), client=("127.0.0.1", 50001))
+
+    def test_preview_advances_across_requests_without_moving_worker_cursor(self):
+        store = self.app.state.store
+        store.state_set(NAME, "cursor", 9)
+        store.state_set(NAME, "preview_cursor", {"tmdb_ids": "", "after": 20})
+        known = self.known_shows(45)
         self.enterContext(patch("cinedock.plugins.episode_tracker.inspect_show",
                                 side_effect=lambda tv_id, *_: ({"id": tv_id, "title": f"剧 {tv_id}"}, set())))
 
         def check(start, end, next_cursor, restart=False):
-            path = "/api/episode-tracker/preview" + ("?restart=true" if restart else "")
-            result = self.client.post(path).json()
+            job = self.query(restart=restart)
+            self.assertEqual(job["status"], "succeeded")
+            result = job["result"]
             self.assertEqual((result["start"], result["end"], result["next"]), (start, end, next_cursor))
             self.assertEqual([item["id"] for item in result["shows"]], list(range(start, end + 1)))
 
@@ -205,19 +245,14 @@ class TestTrackerAPI(WebCase):
         check(1, 20, 20)
         check(1, 20, 20, restart=True)
         known.pop(0)
-        result = self.client.post("/api/episode-tracker/preview").json()
+        result = self.query()["result"]
         self.assertEqual(result["shows"][0]["id"], 21)
         self.assertEqual(store.state_get(NAME, "cursor"), 9)
         self.assertIsNone(store.state_get(NAME, "scan_requested"))
         self.assertIsNone(store.state_get(NAME, "last_result"))
 
     def test_export_includes_all_batches_and_untruncated_gaps_after_last_batch(self):
-        services = self.app.state.pipeline.services
-        known = [{"work": {"tmdb": f"tv:{i}"}, "season": 1} for i in range(1, 22)]
-        self.enterContext(patch.object(services, "external_library_view",
-                                       return_value={"episode_unavailable": False, "snaps": []}))
-        self.enterContext(patch.object(services, "known_series", return_value=known))
-        self.enterContext(patch.object(tmdb, "api_key", return_value="test"))
+        self.known_shows(21)
         failing = {2, 21}
 
         def inspect(tv_id, *_):
@@ -227,21 +262,27 @@ class TestTrackerAPI(WebCase):
             return {"id": tv_id, "title": f"示例剧 {tv_id}"}, missing.get(tv_id, set())
 
         show = self.enterContext(patch("cinedock.plugins.episode_tracker.inspect_show", side_effect=inspect))
-        preview = "/api/episode-tracker/preview"
-        export = preview + "/export"
-        self.assertIsNone(self.client.post(preview).json()["export"])
+        export = self.PREVIEW + "/export"
+        self.assertIsNone(self.query()["result"]["export"])
         self.assertEqual(self.client.get(export).status_code, 409)
-        failed = self.client.post(preview).json()
+        before = self.app.state.store.state_get(NAME, "preview_cursor")
+        job = self.query()
+        self.assertEqual(job["status"], "failed")
+        self.assertIn("进度未推进", job["error"])
+        failed = job["result"]
+        self.assertEqual(failed["shows"], [])
+        self.assertIn("TMDB 21 查询失败", failed["errors"][0])
         self.assertEqual(failed["next"], 20)
         self.assertIsNone(failed["export"])
+        self.assertEqual(self.app.state.store.state_get(NAME, "preview_cursor"), before)
 
         failing.remove(21)
-        last = self.client.post(preview).json()
+        last = self.query()["result"]
         self.assertEqual(last["next"], 0)
         summary = last["export"]
         self.assertEqual(summary, {"date": last["date"], "checked": 20, "total": 21, "missing": 16})
         show.reset_mock()
-        self.assertEqual(self.client.get("/api/episode-tracker/status").json()["preview_export"], summary)
+        self.assertEqual(self.client.get(self.STATUS).json()["preview_export"], summary)
         result = self.client.get(export)
         self.assertEqual(result.status_code, 200)
         self.assertEqual(result.headers["content-type"], "text/plain; charset=utf-8")
@@ -253,13 +294,91 @@ class TestTrackerAPI(WebCase):
         self.assertNotIn("示例剧 3（", result.text)
         show.assert_not_called()
 
-        self.assertIsNone(self.client.post(preview + "?restart=true").json()["export"])
+        self.assertIsNone(self.query(restart=True)["result"]["export"])
         self.assertEqual(self.client.get(export).status_code, 409)
+
+    def test_slow_query_is_detached_and_recovered_on_refresh_without_duplicate_batch(self):
+        self.known_shows(1)
+        waiting = threading.Event()
+        loop = self.client.portal.call(asyncio.get_running_loop)
+        real_clock = loop.time
+        offset = 0
+
+        async def slow(tv_id, *_):
+            done = asyncio.Event()
+            loop.call_later(210, done.set)
+            waiting.set()
+            await done.wait()
+            return {"id": tv_id, "title": "示例剧", "seasons": [{"season": 1, "latest": 3, "missing": ""}]}, set()
+
+        inspect = self.enterContext(patch("cinedock.plugins.episode_tracker.inspect_show", side_effect=slow))
+        fresh = self.enterContext(self.reopen())
+        with patch.object(loop, "time", side_effect=lambda: real_clock() + offset), ThreadPoolExecutor(1) as pool:
+            posted = pool.submit(self.submit, after="")
+            try:
+                task = posted.result(timeout=2)
+                self.assertEqual(task["status"], "running")
+                self.assertTrue(waiting.wait(2))
+                # 用事件循环的虚拟时钟跨过旧客户端的 180 秒限制。
+                offset = 181
+                self.assertEqual(fresh.get(self.STATUS).json()["preview"]["status"], "running")
+                joined = self.submit(client=fresh, restart=True, after="")
+                self.assertEqual(joined["id"], task["id"])
+            finally:
+                offset = 211
+                self.client.portal.call(lambda: None)  # 唤醒计时器，不实际等三分钟
+            finished = self.finished(task["id"])
+            self.assertEqual(finished["status"], "succeeded")
+            self.assertEqual(finished["result"]["missing"], 0)
+            self.assertEqual(finished["result"]["shows"][0]["seasons"][0]["latest"], 3)
+            self.assertEqual(fresh.get(self.STATUS).json()["preview"], finished)
+            # 即使重复请求在任务完成后才到达，也不会再推进一批。
+            self.assertEqual(self.submit(client=fresh, after="")["id"], task["id"])
+            inspect.assert_awaited_once()
+
+    def test_restart_keeps_result_and_reports_interrupted_task_as_retryable(self):
+        self.known_shows(21)
+        self.enterContext(patch("cinedock.plugins.episode_tracker.inspect_show",
+                                side_effect=lambda tv_id, *_: ({"id": tv_id, "title": f"剧 {tv_id}"}, set())))
+        first = self.query()
+        store = self.app.state.store
+        progress = store.state_get(NAME, "preview_cursor")
+        # 模拟进程在第二批尚未提交结果时退出：数据库中仍是 running，但已没有运行锁。
+        store.state_set(NAME, "preview_job", {**first, "id": "interrupted", "status": "running"})
+        with self.reopen() as fresh:
+            restored = fresh.get(self.STATUS).json()["preview"]
+        self.assertEqual((restored["id"], restored["status"]), ("interrupted", "failed"))
+        self.assertIn("中断", restored["error"])
+        self.assertEqual(restored["result_id"], first["id"])
+        self.assertEqual(restored["result"], first["result"])
+        self.assertEqual(store.state_get(NAME, "preview_cursor"), progress)
+        self.assertEqual(self.query()["result"]["start"], 21)
+
+    def test_v011_preview_cursor_can_finish_and_export_existing_round(self):
+        self.known_shows(21)
+        self.app.state.store.state_set(NAME, "preview_cursor", {
+            "tmdb_ids": "", "after": 20, "export": None,
+            "results": {str(i): {"title": f"剧 {i}", "gaps": [[1, 2]] if i == 1 else []} for i in range(1, 21)},
+        })
+        self.enterContext(patch("cinedock.plugins.episode_tracker.inspect_show",
+                                return_value=({"id": 21, "title": "剧 21"}, set())))
+        self.assertIsNone(self.client.get(self.STATUS).json()["preview"])
+        result = self.query()["result"]
+        self.assertEqual(result["start"], 21)
+        self.assertEqual(result["export"]["checked"], 21)
+        self.assertIn("剧 1（TMDB 1）\n  第 1 季 · E02", self.client.get(self.PREVIEW + "/export").text)
 
     def test_off_by_default_and_preview_is_read_only(self):
         config = self.client.get("/api/config").json()["config"]
         self.assertFalse(config["plugins"][NAME]["enabled"])
         self.assertEqual(self.client.post("/api/episode-tracker/scan").status_code, 409)
-        with patch("cinedock.plugins.episode_tracker.inspect_library", return_value=({"missing": 2}, {})):
-            self.assertEqual(self.client.post("/api/episode-tracker/preview").json(), {"missing": 2})
-        self.assertIsNone(self.client.get("/api/episode-tracker/status").json()["result"])
+        self.known_shows(1)
+        source = self.app.state.pipeline.services.source()
+        with (patch.object(source, "search_history") as search,
+              patch.object(self.app.state.pipeline.services.storage("p115"), "inspect_share") as probe,
+              patch("cinedock.plugins.episode_tracker.inspect_show",
+                    return_value=({"id": 1, "title": "示例剧"}, {(1, 1), (2, 1)}))):
+            self.assertEqual(self.query()["result"]["missing"], 2)
+            search.assert_not_called()
+            probe.assert_not_called()
+        self.assertIsNone(self.client.get(self.STATUS).json()["result"])

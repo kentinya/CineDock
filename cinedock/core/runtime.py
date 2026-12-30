@@ -43,6 +43,9 @@ class PluginState:
     def set(self, key: str, value: Any) -> None:
         self._store.state_set(self._plugin, key, value)
 
+    def set_many(self, values: dict[str, Any]) -> None:
+        self._store.state_set_many(self._plugin, values)
+
     def delete(self, key: str) -> None:
         self._store.state_delete(self._plugin, key)
 

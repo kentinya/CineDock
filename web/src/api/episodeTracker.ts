@@ -27,14 +27,26 @@ export interface EpisodeExport {
   missing: number;
 }
 
+export interface EpisodePreviewTask {
+  id: string;
+  status: 'running' | 'succeeded' | 'failed';
+  error: string | null;
+}
+
+export interface EpisodeTrackerStatus {
+  status: string;
+  result: EpisodeReport | null;
+  preview_export: EpisodeExport | null;
+  preview: (EpisodePreviewTask & { result: EpisodePreview | null; result_id: string | null }) | null;
+}
+
 export const episodeTrackerApi = {
-  preview: (restart = false) => post<EpisodePreview>(
-    restart ? 'episode-tracker/preview?restart=true' : 'episode-tracker/preview', {}, 180_000),
+  preview: (restart: boolean, after: string | null) => {
+    const params = new URLSearchParams({ after: after ?? '' });
+    if (restart) params.set('restart', 'true');
+    return post<EpisodePreviewTask>(`episode-tracker/preview?${params}`);
+  },
   exportUrl: apiUrl('episode-tracker/preview/export'),
   scan: () => post<{ queued: boolean }>('episode-tracker/scan'),
-  status: () => get<{
-    status: string;
-    result: EpisodeReport | null;
-    preview_export: EpisodeExport | null;
-  }>('episode-tracker/status'),
+  status: () => get<EpisodeTrackerStatus>('episode-tracker/status'),
 };

@@ -22,6 +22,7 @@ from ..core.config import load_env
 from ..core.contracts import StorageBusy
 from ..core.service import ConflictError, NotFoundError
 from . import ai, auth, config, sources, storage, system, tasks
+from .episode_previews import EpisodePreviews
 from .realtime import EventBus, close_all_streams
 
 log = logging.getLogger("cinedock.web")
@@ -110,6 +111,7 @@ def create_app(*, data_dir: str | Path | None = None, frontend_dir: str | Path |
     store, pipeline = service.store, service.pipeline
     registry = pipeline.reg
     bus = EventBus(store=store)
+    previews = EpisodePreviews(service)
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.store, app.state.pipeline, app.state.service, app.state.bus = store, pipeline, service, bus
@@ -117,6 +119,7 @@ def create_app(*, data_dir: str | Path | None = None, frontend_dir: str | Path |
         try:
             yield
         finally:
+            await previews.stop()
             await bus.stop()
             store.close()
 
@@ -129,7 +132,7 @@ def create_app(*, data_dir: str | Path | None = None, frontend_dir: str | Path |
     app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:28641", "http://127.0.0.1:28641"],
                        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"], allow_headers=["Content-Type"])
     _error_responses(app)
-    for api in (auth.router(store, service), system.router(service, store, bus, log_file=data / paths.LOG.name),
+    for api in (auth.router(store, service), system.router(service, store, bus, previews, log_file=data / paths.LOG.name),
                 tasks.router(service), config.router(service, registry),
                 storage.router(service), sources.router(service), ai.router(service)):
         app.include_router(api)

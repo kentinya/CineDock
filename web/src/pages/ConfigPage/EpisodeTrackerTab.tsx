@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Download, ListChecks, Tv } from 'lucide-react';
 import { toast } from 'sonner';
-import { episodeTrackerApi, type EpisodeExport, type EpisodePreview, type EpisodeReport } from '@/api/episodeTracker';
+import { episodeTrackerApi, type EpisodeTrackerStatus } from '@/api/episodeTracker';
+import { ApiError } from '@/api/request';
 import { Field } from '@/components/app/Field';
 import { Panel } from '@/components/app/Panel';
 import { Button } from '@/components/ui/button';
@@ -21,49 +22,80 @@ export function EpisodeTrackerTab({ config, update, busy }: {
   const set = (key: string, value: unknown) => update('plugins', {
     ...plugins, episode_tracker: { ...settings, [key]: value },
   });
-  const [status, setStatus] = useState('');
-  const [last, setLast] = useState<EpisodeReport | null>(null);
-  const [preview, setPreview] = useState<EpisodePreview | null>(null);
-  const [roundExport, setRoundExport] = useState<EpisodeExport | null>(null);
+  const [snapshot, setSnapshot] = useState<EpisodeTrackerStatus | null>(null);
+  const [readError, setReadError] = useState('');
   const [checking, setChecking] = useState(false);
-  const running = status === '检查中' || status === '等待后台接收';
+  const [showBackground, setShowBackground] = useState(false);
+  const status = snapshot?.status ?? '';
+  const job = snapshot?.preview;
+  const last = snapshot?.result;
+  const roundExport = snapshot?.preview_export;
+  const previewRunning = job?.status === 'running';
+  const scanRunning = status === '检查中' || status === '等待后台接收';
+  const running = previewRunning || scanRunning;
   useEffect(() => {
+    if (checking) return;
     let active = true;
+    let inFlight = false;
+    let timer: number;
     const refresh = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      window.clearTimeout(timer);
+      let delay = running ? 2000 : 15000;
       try {
         const data = await episodeTrackerApi.status();
         if (active) {
-          setStatus(data.status);
-          setLast(data.result);
-          setRoundExport(data.preview_export);
+          setSnapshot(data);
+          setReadError('');
         }
       } catch (e) {
-        if (active) setStatus(errorMessage(e, '读取追剧状态失败'));
+        if (active) setReadError(errorMessage(e, '读取追剧状态失败'));
+        delay = 2000;
+      } finally {
+        inFlight = false;
+        if (active) timer = window.setTimeout(() => void refresh(), delay);
       }
     };
+    const onVisibility = () => { if (!document.hidden) void refresh(); };
     void refresh();
-    const timer = window.setInterval(() => void refresh(), running ? 2000 : 15000);
-    return () => { active = false; window.clearInterval(timer); };
-  }, [running]);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [checking, running]);
   const run = async (action: 'preview' | 'restart' | 'scan') => {
     setChecking(true);
     try {
       if (action !== 'scan') {
-        const result = await episodeTrackerApi.preview(action === 'restart');
-        setPreview(result);
-        setRoundExport(result.export);
+        setShowBackground(false);
+        const task = await episodeTrackerApi.preview(action === 'restart', job?.id ?? null);
+        setSnapshot(current => current && {
+          ...current,
+          preview: { result: null, result_id: null, ...current.preview, ...task },
+        });
       } else {
         await episodeTrackerApi.scan();
-        setPreview(null);
-        setStatus('等待后台接收');
+        setShowBackground(true);
+        setSnapshot(current => current && { ...current, status: '等待后台接收' });
       }
     } catch (e) {
-      toast.error(errorMessage(e, '检查失败'));
+      if (action !== 'scan' && e instanceof ApiError && e.status === 0) {
+        toast.warning('未收到缺集查询的提交确认，正在重新读取后台状态');
+      } else {
+        toast.error(errorMessage(e, '提交检查失败'));
+      }
     } finally {
       setChecking(false);
     }
   };
+  const preview = showBackground ? null : job?.result;
+  const previewFailed = preview && !preview.shows.length && preview.errors.length > 0;
   const report = preview ?? last;
+  const reportTitle = !preview ? '最近一次补集检查' : job?.result_id === job?.id ? '缺集预览' : '上一批缺集预览';
+  const disabled = busy || checking || running || !snapshot;
   return (
     <div className="space-y-5">
       <Panel icon={Tv} title="追剧补全" description="按 TMDB 已播日期核对 Jellyfin 和转存记录，跳过特别篇、未播集和播出日期未知的集数。" bodyClassName="space-y-5">
@@ -87,14 +119,17 @@ export function EpisodeTrackerTab({ config, update, busy }: {
           ))}
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <Button variant="outline" disabled={busy || checking || running} onClick={() => void run('preview')}>只查缺集</Button>
-          <Button variant="ghost" disabled={busy || checking || running} onClick={() => void run('restart')}>从头查缺集</Button>
-          <Button disabled={!enabled || busy || checking || running} onClick={() => void run('scan')}>立即搜索并补集</Button>
+          <Button variant="outline" disabled={disabled} onClick={() => void run('preview')}>只查缺集</Button>
+          <Button variant="ghost" disabled={disabled} onClick={() => void run('restart')}>从头查缺集</Button>
+          <Button disabled={!enabled || disabled} onClick={() => void run('scan')}>立即搜索并补集</Button>
           <span className="text-xs text-muted-foreground" role="status">
-            {busy ? '请先保存修改' : checking ? '正在请求…' : running ? status : '每次只查下一批，查完一轮可导出整轮缺集。预览不会转存，进度与自动补集独立。'}
+            {checking ? '正在提交…' : previewRunning ? '正在后台查询缺集，可以离开页面，回来后会恢复进度。'
+              : scanRunning ? status : busy ? '请先保存修改' : '每次只查下一批，查完一轮可导出。预览不会转存。'}
           </span>
         </div>
-        {roundExport && !checking && (
+        {readError && <p className="text-sm text-warning" role="status">状态读取失败：{readError}。正在重试。</p>}
+        {job?.error && <p className="text-sm text-warning" role="status">{job.error}</p>}
+        {roundExport && !checking && !previewRunning && (
           <div className="flex flex-wrap items-center gap-3">
             <Button asChild size="sm" variant="outline">
               <a href={episodeTrackerApi.exportUrl}><Download />导出整轮缺集</a>
@@ -106,22 +141,28 @@ export function EpisodeTrackerTab({ config, update, busy }: {
           </div>
         )}
       </Panel>
-      <Panel icon={ListChecks} title={preview ? '缺集预览' : '最近一次补集检查'} description={status ? '后台状态 · ' + status : undefined}
-        actions={preview && last ? <Button size="sm" variant="outline" onClick={() => setPreview(null)}>查看后台结果</Button> : null}>
+      <Panel icon={ListChecks} title={reportTitle}
+        description={status ? '自动补集 · ' + status : undefined}
+        actions={job?.result && last ? (
+          <Button size="sm" variant="outline" onClick={() => setShowBackground(!showBackground)}>
+            {showBackground ? '查看缺集预览' : '查看补集结果'}
+          </Button>
+        ) : null}>
         {!report ? <p className="text-sm text-muted-foreground">暂无记录，可先点击「只查缺集」。</p> : (
           <div className="space-y-3 text-sm">
             {preview && preview.total > 0 && (
               <p role="status" className="font-medium">
-                本批第 {preview.start}–{preview.end} 部，共 {preview.total} 部 · {preview.shows.length === 0
+                本批第 {preview.start}–{preview.end} 部，共 {preview.total} 部 · {previewFailed
                   ? '本批查询失败，进度未推进'
                   : preview.next ? `下次从第 ${preview.next + 1} 部开始` : '已到末尾，下次从头开始'}
               </p>
             )}
-            <p>{report.date}{!preview && ` · 共 ${report.total} 部`} · 已检查 {report.shows.length} 部 · 缺 {report.missing} 集
+            <p>{report.date}{!preview && ` · 共 ${report.total} 部`} · 已检查 {report.shows.length} 部
+              {!previewFailed && ' · 缺 ' + report.missing + ' 集'}
               {!preview && ' · 新入队 ' + report.found + ' 条消息，转存结果请查看任务列表'}</p>
             {report.total === 0 && <p>未找到可追踪的剧集，可填写 TMDB 剧集 ID 后保存。</p>}
             {report.errors.map((error, i) => <p className="text-warning" key={i}>{error}</p>)}
-            <div key={preview?.start ?? 'last'} className="max-h-96 divide-y overflow-auto">
+            <div key={preview ? job?.result_id : 'last'} className="max-h-96 divide-y overflow-auto">
               {report.shows.map(show => (
                 <div key={show.id} className="grid gap-1 py-3 sm:grid-cols-2">
                   <p className="font-medium">{show.title} <span className="text-xs text-muted-foreground">TMDB {show.id}</span></p>
