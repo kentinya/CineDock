@@ -290,12 +290,12 @@ class _TransferMixin(_DeliveryMixin):
         if not missing:
             return
         manifest = ns["manifest"]
-        arrived = {x["name"] for x in receipt["landed"]}
+        missing_names = set(missing)  # 回执里的落地文件名可能与清单原名只差扩展名大小写
         manifest["missing"] = missing
-        manifest["files"] = [f for f in manifest["files"] if f["name"] in arrived]
+        manifest["files"] = [f for f in manifest["files"] if f["name"] not in missing_names]
         if manifest.get("episodes"):
             self._update_manifest_pairs(ctx, manifest)
-        ctx.log(f"按已到的 {len(arrived)} 个文件继续；没到的 {len(missing)} 个不转存、不记为已入库："
+        ctx.log(f"按已到的 {len(receipt['landed'])} 个文件继续；没到的 {len(missing)} 个不转存、不记为已入库："
                 f"{'、'.join(missing[:3])}{' 等' if len(missing) > 3 else ''}")
 
     def defer(self, ctx: PipelineContext, busy: StorageBusy) -> None:

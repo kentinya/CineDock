@@ -312,25 +312,64 @@ def describe_ed2k(parsed, *, tmdb_ns: dict | None = None) -> dict[str, Any]:
     return {**_describe_videos(videos, parsed, tmdb_ns=tmdb_ns), **share_root_facts(entries, True), 'kind': 'ed2k'}
 
 
-def _landing_progress(expected: list[dict], actual: list[dict]) -> dict | None:
-    """暂存目录里的文件都能和清单对上（名称、大小、可用 SHA1），只是少了几个时，返回
-    ``{"landed": 已到的文件（按清单顺序）, "missing": 缺少的文件名}``；有对不上的文件或目录时返回 None。"""
-    by_name = {x['name']: x for x in expected}
-    if not actual or len(by_name) != len(expected) or any(x['is_dir'] for x in actual) \
-            or len({x['name'] for x in actual}) != len(actual):
+def _extension_case_key(file: dict) -> tuple[str, int, str] | None:
+    """115 偶尔改动视频扩展名的大小写。只在大小和 SHA1 都可核对时允许匹配。"""
+    name, size, sha1 = file['name'], file['size'], file.get('sha1')
+    stem, _, ext = name.rpartition('.')
+    if not ext.isascii() or not is_video(name) or type(size) is not int or size < 0 \
+            or not sha1 or not re.fullmatch(r'[0-9a-fA-F]{40}', sha1):
         return None
+    return f'{stem}.{ext.lower()}', size, sha1.upper()
+
+
+def _match_landed(expected: list[dict], actual: list[dict]) -> dict[str, dict]:
+    """把每个落地文件一对一对应到清单原名，优先使用精确文件名。"""
+    by_name = {x['name']: x for x in expected}
+    if len(by_name) != len(expected):
+        raise TransferUncertain('转存清单存在重名文件，无法确定对应关系')
+    if len({x['name'] for x in actual}) != len(actual):
+        raise TransferUncertain('暂存目录存在重名文件，请核验')
+    mismatch = '落地文件名称或大小与清单不一致，请核验'
+    matched = {}
+    unmatched = []
     for landed in actual:
-        source = by_name.get(landed['name'])
-        if not source or source['size'] != landed['size'] or (
-                source.get('sha1') and source['sha1'].upper() != (landed.get('sha1') or '').upper()):
-            return None
-    arrived = {x['name']: x for x in actual}
+        name = landed['name']
+        source = by_name.get(name)
+        if source is None:
+            unmatched.append(landed)
+            continue
+        if source['size'] != landed['size']:
+            raise TransferUncertain(mismatch)
+        if source.get('sha1') and source['sha1'].upper() != (landed.get('sha1') or '').upper():
+            raise TransferUncertain('落地文件 SHA1 与清单不一致，请核验')
+        matched[name] = landed
+    if unmatched:
+        candidates = {}
+        for name, source in by_name.items():
+            if name not in matched and (key := _extension_case_key(source)) is not None:
+                candidates[key] = None if key in candidates else name  # 有多个候选时不能确定对应关系
+        for landed in unmatched:
+            name = candidates.pop(_extension_case_key(landed), None)
+            if name is None:
+                raise TransferUncertain(mismatch)
+            matched[name] = landed
+    return matched
+
+
+def _landing_progress(expected: list[dict], actual: list[dict]) -> dict | None:
+    """按清单顺序返回已到文件和缺少的原文件名；有对不上的文件或目录时返回 None。"""
+    if not actual or any(x['is_dir'] for x in actual):
+        return None
+    try:
+        arrived = _match_landed(expected, actual)
+    except TransferUncertain:
+        return None
     return {'landed': [arrived[x['name']] for x in expected if x['name'] in arrived],
             'missing': [x['name'] for x in expected if x['name'] not in arrived]}
 
 
 def verified_files(expected: list[dict], actual: list[dict]) -> list[dict]:
-    """独占目录中必须恰好出现清单全部文件，数量、名称、大小和可用 SHA1 一致。
+    """独占目录中必须恰好出现清单全部文件，名称、大小和可用 SHA1 一一对应。
 
     只到了一部分（到的都对得上）时，异常带上 ``partial``（已到几个、缺哪些），管理台据此提供
     「按已到的文件继续」。
@@ -346,18 +385,8 @@ def verified_files(expected: list[dict], actual: list[dict]) -> list[dict]:
         dirs = sum(x['is_dir'] for x in actual)
         raise TransferUncertain(f'暂存目录有 {len(actual)} 项{f"（含 {dirs} 个目录）" if dirs else ""}，'
                                 f'与转存清单的 {len(expected)} 个文件不一致，请核验')
-    if len({x['name'] for x in expected}) != len(expected):
-        raise TransferUncertain('转存清单存在重名文件，无法确定对应关系')
-    by_name = {x['name']: x for x in actual}
-    if len(by_name) != len(actual):
-        raise TransferUncertain('暂存目录存在重名文件，请核验')
-    for source in expected:
-        landed = by_name.get(source['name'])
-        if not landed or landed['size'] != source['size']:
-            raise TransferUncertain('落地文件名称或大小与清单不一致，请核验')
-        if source.get('sha1') and source['sha1'].upper() != (landed.get('sha1') or '').upper():
-            raise TransferUncertain('落地文件 SHA1 与清单不一致，请核验')
-    return [by_name[x['name']] for x in expected]
+    arrived = _match_landed(expected, actual)
+    return [arrived[x['name']] for x in expected]
 
 
 class ShareStorage(ai.UsesAI):  # 转人工前的 AI 兜底

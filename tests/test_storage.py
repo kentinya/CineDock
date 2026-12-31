@@ -20,7 +20,9 @@ from urllib3_future.exceptions import MaxRetryError, ReadTimeoutError
 
 from cinedock.core import works
 from cinedock.providers.storage.auth115 import CredentialStore
-from cinedock.core.contracts import ParsedResource, PipelineContext, RawMessage, StorageBrowseError, StorageBusy, TaskState
+from cinedock.core.contracts import (
+    ParsedResource, PipelineContext, RawMessage, StorageBrowseError, StorageBusy, TaskState, TransferUncertain,
+)
 from cinedock.core.pipeline import Pipeline
 from cinedock.core.registry import Registry, discover
 from cinedock.core.service import ConflictError, ManagementService
@@ -30,7 +32,7 @@ from cinedock.providers import dryrun
 from cinedock.providers.storage import cloud, drive, p115
 from cinedock.providers.storage.drive import DirectoryMissing, ListingIncomplete, browse_dirs, list_dir
 from cinedock.providers.storage.p115 import P115Storage
-from cinedock.providers.storage.selection import _select_video_items
+from cinedock.providers.storage.selection import _select_video_items, verified_files
 from tests.fakes import deliver_all
 
 
@@ -362,6 +364,31 @@ class CloudCredentials(CredentialStore):
         """风控冷却结束（模拟时间过去）。"""
         with self._cooldown_lock:
             self._cooldown_until = 0.0
+
+
+class TestLandingVerification(unittest.TestCase):
+    def setUp(self):
+        self.expected = {'name': 'EP31.TS', 'size': 2966060772, 'sha1': 'a' * 40, 'is_dir': False}
+        self.actual = {**self.expected, 'name': 'EP31.ts', 'sha1': 'A' * 40}
+
+    def test_extension_case_change_needs_same_basename_size_and_hash(self):
+        self.assertEqual(verified_files([self.expected], [self.actual]), [self.actual])
+        for changes in ({'name': 'ep31.ts'}, {'name': 'EP31.mkv'}, {'size': 2966060771},
+                        {'sha1': 'B' * 40}, {'sha1': None}):
+            with self.subTest(changes=changes), self.assertRaises(TransferUncertain):
+                verified_files([self.expected], [{**self.actual, **changes}])
+        for changes in ({'size': None}, {'sha1': None}, {'sha1': 'not-a-sha1'}):
+            with self.subTest(changes=changes), self.assertRaises(TransferUncertain):
+                verified_files([{**self.expected, **changes}], [{**self.actual, **changes}])
+
+    def test_exact_names_take_priority_over_extension_case_matches(self):
+        exact = {**self.expected, 'name': 'EP31.Ts'}
+        self.assertEqual(verified_files([self.expected, exact], [exact, self.actual]), [self.actual, exact])
+        with self.assertRaises(TransferUncertain) as error:
+            verified_files([self.expected, exact], [self.actual])
+        self.assertIsNone(getattr(error.exception, 'partial', None))  # 无法判断哪一个文件到了
+        with self.assertRaises(TransferUncertain):
+            verified_files([self.expected, {**exact, 'name': 'EP32.TS'}], [self.actual, exact])
 
 
 class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
@@ -1354,7 +1381,7 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         self.assertIn('不能确认分享内容完整', self.store.get_task_record(failed.task_id)['error'])
 
     async def test_partial_transfer_retains_claim_and_manual_recheck_never_resends(self):
-        self.cloud.add_share('share', 'S01E01.mkv', 'S01E02.mkv')
+        self.cloud.add_share('share', 'S01E01.mkv', 'S01E02.TS')
         self.cloud.receive_mode['share'] = 'partial'
         ctx = self.task(episodes=(1, 2))
         manual = await self.execute(ctx)
@@ -1369,9 +1396,12 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         await self.service.reconcile_transfer(ctx.task_id)
         self.assertEqual((await self.execute(ctx)).state, TaskState.NEED_MANUAL)
         stage = manual.ns('storage')['manifest']['staging_cid']
-        self.cloud.add(self.cloud.shares['share'][1], stage)  # 模拟人工补齐或远端延迟落地
+        # 115 延迟落地，并把扩展名转成小写。
+        self.cloud.add({**self.cloud.shares['share'][1], 'name': 'S01E02.ts'}, stage)
         await self.service.reconcile_transfer(ctx.task_id)
-        self.assertEqual((await self.execute(ctx)).state, TaskState.DONE)
+        done = await self.execute(ctx)
+        self.assertEqual(done.state, TaskState.DONE)
+        self.assertEqual(done.result['saved_files'], ['S01E01.mkv', 'S01E02.ts'])
         self.assertEqual((await self.execute(other)).state, TaskState.SKIPPED)
         self.assertEqual(len(self.cloud.receives()), 1)
 
@@ -1400,6 +1430,24 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         later = await self.execute(self.task('b', episodes=(2,)))
         self.assertEqual(later.state, TaskState.DONE)
         self.assertEqual(self.claims(), 0)
+
+    async def test_accept_partial_with_extension_case_change_keeps_the_matching_manifest_file(self):
+        self.cloud.add_share('share', 'S01E01.TS', 'S01E02.ts')
+        self.cloud.receive_mode['share'] = 'not_landed'
+        ctx = self.task(episodes=(1, 2))
+        manual = await self.execute(ctx)
+        stage = manual.ns('storage')['manifest']['staging_cid']
+        self.cloud.add({**self.cloud.shares['share'][0], 'name': 'S01E01.ts'}, stage)
+        await self.service.reconcile_transfer(ctx.task_id)
+        checked = await self.execute(ctx)
+        self.assertEqual(checked.ns('storage')['partial'], {'landed': 1, 'expected': 2, 'missing': ['S01E02.ts']})
+        await self.service.accept_partial_transfer(ctx.task_id)
+        done = await self.execute(ctx)
+        self.assertEqual(done.state, TaskState.DONE)
+        self.assertEqual(done.result['saved_files'], ['S01E01.ts'])
+        self.assertEqual(done.parsed.episodes, [1])
+        self.assertEqual([f['name'] for f in done.ns('storage')['manifest']['files']], ['S01E01.TS'])
+        self.assertEqual(len(self.cloud.receives()), 1)
 
     async def test_accept_partial_needs_files_that_match_the_manifest(self):
         self.cloud.add_share('share', 'S01E01.mkv', 'S01E02.mkv')
