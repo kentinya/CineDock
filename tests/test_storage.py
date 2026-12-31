@@ -464,9 +464,42 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         file, = review['files']
         self.assertTrue(file['review'])
         self.assertTrue(file['primary_numbering'])
+        self.assertTrue(file['prefill'])
         self.assertEqual(file['pairs'], [[1, 133]])
         self.queue_review(ctx, review, [{'id': file['id'], 'pairs': file['pairs']}])
         self.assertEqual((await self.execute(ctx)).episode_pairs(), [(1, 133)])
+
+    async def test_manual_review_prefills_inferred_siblings_but_not_unknown_names(self):
+        _, review = await self.review_task('share', '古灵精探 (5).mkv', '古灵精探 (7).mkv',
+                                           '古灵精探 (9).mkv', 'video.mkv')
+        files = {file['name']: file for file in review['files']}
+        for ep in (5, 7, 9):
+            file = files[f'古灵精探 ({ep}).mkv']
+            self.assertEqual(file['pairs'], [[1, ep]])
+            self.assertTrue(file['review'])
+            self.assertTrue(file['prefill'])
+        self.assertEqual(files['video.mkv']['pairs'], [])
+        self.assertFalse(files['video.mkv']['prefill'])
+        self.assertFalse(self.cloud.receives())
+
+    async def test_manual_review_does_not_prefill_partial_range_even_with_bracket_number(self):
+        _, review = await self.review_task('share', '剧集.S01E01-E600 [e104].mkv')
+        file, = review['files']
+        self.assertEqual(file['pairs'], [[1, 1]])
+        self.assertTrue(file['review'])
+        self.assertFalse(file['primary_numbering'])
+        self.assertFalse(file['prefill'])
+
+    async def test_manual_review_does_not_prefill_when_season_is_ambiguous(self):
+        self.cloud.add_share('share', '剧集.S01E01.mkv', '剧集.S02E01.mkv', '剧集.E02.mkv')
+        ctx = self.task()
+        ctx.parsed.season = None
+        self.store.save_task(ctx)
+        self.assertEqual((await self.execute(ctx)).state, TaskState.FAILED)
+        review = await self.service.review_files(ctx.task_id)
+        files = {file['name']: file for file in review['files']}
+        self.assertFalse(files['剧集.E02.mkv']['prefill'])
+        self.assertTrue(files['剧集.S02E01.mkv']['prefill'])
 
     async def test_manual_review_does_not_publish_only_one_movie_disc(self):
         self.cloud.add_share('parts', 'Film.CD1.mkv', 'Film.CD2.mkv')
@@ -485,6 +518,7 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         coverage = [[1, ep] for ep in range(1, 79)]
         self.assertEqual(review['files'][0]['pairs'], coverage)
         self.assertFalse(review['files'][0]['review'])
+        self.assertTrue(review['files'][0]['prefill'])
         self.queue_review(ctx, review, [{'id': '500', 'pairs': coverage}])
         self.cloud.before_receive = lambda *_: self.assertFalse(self.store.stored_episode_pairs(
             works.of(ctx.parsed, {}), '1', 'p115'))

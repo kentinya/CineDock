@@ -1,5 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { formatFileCoverage, parseFileCoverage } from './fileSelection';
+import { formatFileCoverage, initialFileCoverage, parseFileCoverage } from './fileSelection';
+
+describe('coverage on file selection', () => {
+  it('fills the suggested primary number or inferred episode even when review is required', () => {
+    expect(initialFileCoverage({ pairs: [[1, 133]], review: true, prefill: true })).toBe('S01:133');
+    expect(initialFileCoverage({ pairs: [[2, 5]], review: true, prefill: true })).toBe('S02:5');
+  });
+
+  it('keeps complete bundles together and leaves partial or missing evidence blank', () => {
+    const pairs = parseFileCoverage('S02:1-4');
+    expect(initialFileCoverage({ pairs, review: false, prefill: true })).toBe('S02:1-4');
+    expect(initialFileCoverage({ pairs: [[2, 1]], review: true, prefill: false })).toBe('');
+    expect(initialFileCoverage({ pairs: [], review: false, prefill: false })).toBe('');
+  });
+
+  it('preserves the old behavior for catalogs without the prefill flag', () => {
+    expect(initialFileCoverage({ pairs: [[1, 1]], review: false })).toBe('S01:1');
+    expect(initialFileCoverage({ pairs: [[1, 1]], review: true })).toBe('');
+  });
+});
 
 describe('manual file coverage', () => {
   it('round trips an entire multi-episode file and specials', () => {

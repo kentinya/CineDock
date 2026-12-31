@@ -152,6 +152,8 @@ export interface IFileReviewItem {
   pairs: EpisodePair[];
   review: boolean;
   primary_numbering: boolean;
+  /** 清单里的季集可作为勾选时的初始值，而不只是提示。 */
+  prefill?: boolean;
 }
 
 export interface IFileReview {

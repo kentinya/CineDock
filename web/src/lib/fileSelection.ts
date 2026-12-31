@@ -1,4 +1,11 @@
+import type { IFileReviewItem } from './types';
+
 export type EpisodePair = [number, number];
+
+/** 勾选只填草稿；候选仍可编辑，且必须提交确认。兼容没有 prefill 的旧服务。 */
+export function initialFileCoverage(file: Pick<IFileReviewItem, 'pairs' | 'review' | 'prefill'>): string {
+  return (file.prefill ?? !file.review) ? formatFileCoverage(file.pairs) : '';
+}
 
 /** S01:1-3,5; S02:1 — per file, with the same limits as the transfer worker. */
 export function parseFileCoverage(value: string): EpisodePair[] {

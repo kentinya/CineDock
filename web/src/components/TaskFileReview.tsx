@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { taskApi } from '@/api/tasks';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { formatFileCoverage, parseFileCoverage } from '@/lib/fileSelection';
+import { formatFileCoverage, initialFileCoverage, parseFileCoverage } from '@/lib/fileSelection';
 import type { IFileReview, IFileReviewItem } from '@/lib/types';
 import { errorMessage } from '@/lib/utils';
 
@@ -35,7 +35,7 @@ export function TaskFileReview({ taskId, disabled, onQueued, onBusy }: {
     setSelected((current) => {
       if (checked && !catalog?.episodes) return { [file.id]: '' };
       const next = { ...current };
-      if (checked) next[file.id] = file.review ? '' : formatFileCoverage(file.pairs);
+      if (checked) next[file.id] = initialFileCoverage(file);
       else delete next[file.id];
       return next;
     });
@@ -66,7 +66,9 @@ export function TaskFileReview({ taskId, disabled, onQueued, onBusy }: {
         if (usePrimary ? !file.primary_numbering : file.review) continue;
         const key = file.pairs[0].join('/');
         if (used.get(key) !== 1 || covered.has(key)) continue;
-        next[file.id] = formatFileCoverage(file.pairs);
+        // 旧服务的双编号仍保留原来的显式批量操作。
+        const initial = usePrimary && file.prefill === undefined ? formatFileCoverage(file.pairs) : initialFileCoverage(file);
+        if (initial) next[file.id] = initial;
       }
       return next;
     });
@@ -112,7 +114,7 @@ export function TaskFileReview({ taskId, disabled, onQueued, onBusy }: {
           <>
             <p className="text-xs leading-5 text-muted-foreground">
               只会转存勾选的文件，发送前还会核对分享和库存。
-              {catalog.episodes ? '每个文件填实际覆盖的集数，如 S01:1-78。合并文件只能整段接收。' : '电影请选择一个正片。'}
+              {catalog.episodes ? '勾选时会带入可用的候选季集，请核对或修改。没有候选时需手动填写；合并文件只能整段接收。' : '电影请选择一个正片。'}
             </p>
             <div className="flex flex-wrap gap-2">
               <Input className="min-w-32 flex-1" aria-label="搜索分享文件" placeholder="按文件名或目录筛选"
@@ -129,6 +131,11 @@ export function TaskFileReview({ taskId, disabled, onQueued, onBusy }: {
               {visible?.map((file) => {
                 const checked = Object.hasOwn(selected, file.id);
                 const suggested = formatFileCoverage(file.pairs);
+                const canPrefill = file.prefill ?? !file.review;
+                const label = !suggested ? '未识别'
+                  : !canPrefill ? '仅供参考，需手动填写'
+                  : file.primary_numbering ? '主编号 · 请确认'
+                  : file.review ? '候选 · 请确认' : '已识别';
                 return (
                   <li key={file.id} className="space-y-1 rounded border border-border p-2 text-xs">
                     <label className="flex items-start gap-2 break-all">
@@ -142,7 +149,7 @@ export function TaskFileReview({ taskId, disabled, onQueued, onBusy }: {
                     </label>
                     {catalog.episodes ? (
                       <>
-                        <p className="pl-5 text-muted-foreground">{file.review ? '需确认' : suggested ? '已识别' : '未识别'}
+                        <p className="pl-5 text-muted-foreground">{label}
                           {suggested ? `：${suggested}` : ''}</p>
                         {checked ? (
                           <Input aria-label={`${file.name} 覆盖的季集`} placeholder="S01:1-3,5"

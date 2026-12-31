@@ -11,7 +11,7 @@ from ...core.media import episode_of, is_episodic, manifest_episode_pairs, parse
 from .episode_names import infer_episodes
 
 _PRIMARY = re.compile(r'(?i)(?<![a-z0-9])S(\d{1,2})[ ._-]*EP?(\d{1,4})(?![a-z0-9])')
-_ALTERNATE_SUFFIX = re.compile(r'(?i)\[EP?\d{1,4}\]\.[a-z0-9]+$')
+_ALTERNATE_SUFFIX = re.compile(r'(?i)\[EP?\d{1,4}\](?=\.[a-z0-9]+$)')
 
 
 def _catalog(videos: list[dict]) -> dict[str, dict]:
@@ -42,6 +42,15 @@ def _evidence(name: str) -> tuple[list[tuple[int | None, int]], bool]:
     return ([(season, episode)] if episode is not None else []), False
 
 
+def _has_dual_numbering(name: str, pairs: list[tuple[int | None, int]]) -> bool:
+    primary = _PRIMARY.findall(name)
+    if len(primary) != 1 or len(pairs) != 1 or tuple(map(int, primary[0])) != pairs[0]:
+        return False
+    without_suffix, removed = _ALTERNATE_SUFFIX.subn('', name)
+    # Only prefill the main number when the suffix is the only ambiguity, never a partial range.
+    return bool(removed) and _evidence(without_suffix) == (pairs, False)
+
+
 def describe_files(ctx: PipelineContext, videos: list[dict]) -> dict:
     catalog = _catalog(videos)
     parsed = ctx.parsed
@@ -59,15 +68,18 @@ def describe_files(ctx: PipelineContext, videos: list[dict]) -> dict:
         suggested = inferred.get(key) if not pairs and not uncertain else None
         if suggested:
             pairs = [suggested]
-        needs_review = uncertain or (parsed.season is None and len(marked) > 1
-                                     and any(season is None for season, _ in pairs))
-        primary = _PRIMARY.findall(f['name']) if uncertain and len(pairs) == 1 else []
-        dual_numbering = bool(len(primary) == 1 and _ALTERNATE_SUFFIX.search(f['name'])
-                              and tuple(map(int, primary[0])) == pairs[0])
+        ambiguous_season = parsed.season is None and len(marked) > 1 and any(s is None for s, _ in pairs)
+        dual_numbering = uncertain and _has_dual_numbering(f['name'], pairs)
+        coverage = [[default_season if season is None else season, ep] for season, ep in pairs]
+        prefill = (not ambiguous_season and (not uncertain or dual_numbering)
+                   and 1 <= len(coverage) <= MAX_FILE_COVERAGE
+                   and all(0 <= season <= 99 and 1 <= ep <= 5000 for season, ep in coverage))
         files.append({
             'id': key, 'name': f['name'], 'size': f.get('size'), 'folder': f.get('folder') or [],
-            'pairs': [[default_season if season is None else season, ep] for season, ep in pairs],
-            'review': needs_review or suggested is not None, 'primary_numbering': dual_numbering,
+            'pairs': coverage,
+            'review': uncertain or ambiguous_season or suggested is not None,
+            'primary_numbering': dual_numbering,
+            'prefill': prefill,
         })
     return {'version': ctx.version, 'revision': _revision(catalog), 'episodes': episodic, 'files': files}
 
