@@ -1,3 +1,5 @@
+import type { EpisodePair } from './fileSelection';
+
 export type TaskState =
   | 'received'
   | 'parsed'
@@ -67,7 +69,7 @@ export interface IDashboard {
 
 export type TaskActionName =
   | 'approve' | 'reject' | 'retry' | 'reparse' | 'correct'
-  | 'reconcile' | 'accept_partial' | 'abandon' | 'dismiss';
+  | 'reconcile' | 'accept_partial' | 'abandon' | 'dismiss' | 'select_files';
 
 interface IAlert {
   key: string;
@@ -140,6 +142,23 @@ interface ITaskContext {
   source_rule: Record<string, unknown>;
   meta: Record<string, Record<string, unknown>>;
   trail: string[];
+}
+
+export interface IFileReviewItem {
+  id: string;
+  name: string;
+  folder: string[];
+  size: number | null;
+  pairs: EpisodePair[];
+  review: boolean;
+  primary_numbering: boolean;
+}
+
+export interface IFileReview {
+  version: number;
+  revision: string;
+  episodes: boolean;
+  files: IFileReviewItem[];
 }
 
 export interface ITaskDetail extends ITaskSummary {

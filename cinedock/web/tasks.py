@@ -4,7 +4,9 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from fastapi import APIRouter, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
+
+from ..core.file_selection import MAX_FILE_COVERAGE, MAX_SELECTED_FILES
 
 
 class ActionPayload(BaseModel):
@@ -14,6 +16,17 @@ class ActionPayload(BaseModel):
 
 class ParsePatchPayload(BaseModel):
     values: dict[str, Any] = Field(default_factory=dict)
+
+
+class FileChoice(BaseModel):
+    id: str = Field(min_length=1, max_length=256)
+    pairs: list[tuple[StrictInt, StrictInt]] = Field(max_length=MAX_FILE_COVERAGE)
+
+
+class FileSelectionPayload(BaseModel):
+    version: StrictInt = Field(ge=1)
+    revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    files: list[FileChoice] = Field(min_length=1, max_length=MAX_SELECTED_FILES)
 
 
 class BatchPayload(BaseModel):
@@ -74,6 +87,16 @@ def router(service) -> APIRouter:
     @api.post("/api/tasks/{task_id}/reconcile")
     async def reconcile(task_id: str):
         await service.reconcile_transfer(task_id)
+        return {"ok": True}
+
+    @api.get("/api/tasks/{task_id}/files")
+    async def review_files(task_id: str):
+        return await service.review_files(task_id)
+
+    @api.post("/api/tasks/{task_id}/files")
+    async def queue_files(task_id: str, payload: FileSelectionPayload):
+        service.queue_file_selection(task_id, version=payload.version, revision=payload.revision,
+                                   files=[file.model_dump(mode="json") for file in payload.files])
         return {"ok": True}
 
     @api.patch("/api/tasks/{task_id}/parsed")

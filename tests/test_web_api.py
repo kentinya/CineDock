@@ -99,6 +99,37 @@ class TestManagementApi(WebCase):
         self.app.state.store.save_task(ctx)
         self.assertNotIn('task_dir_cid', self.client.get(path).json())
 
+    def test_manual_file_review_endpoints_validate_and_queue(self):
+        from cinedock.providers.storage.p115 import P115Storage
+
+        ctx = PipelineContext(RawMessage('@test', '1', 'test'))
+        ctx.parsed = ParsedResource(is_media=True, media_type='tv', share_code='share')
+        ctx.state = TaskState.FAILED
+        ctx.ns('task')['retry_from'] = 'queued'
+        self.app.state.store.save_task(ctx)
+        path = f'/api/tasks/{ctx.task_id}/files'
+        listing = [
+            {'id': '1234567890123456789', 'name': '剧集.S01E01.mp4', 'size': 1},
+            {'id': '2', 'name': '剧集.S01E01.mkv', 'size': 2},
+        ]
+        with patch.object(P115Storage, 'transfer_listing', return_value=listing):
+            response = self.client.get(path)
+        self.assertEqual(response.status_code, 200, response.text)
+        review = response.json()
+        self.assertEqual(review['files'][0]['id'], listing[0]['id'])
+        self.assertEqual(review['files'][0]['pairs'], [[1, 1]])
+        common = {'version': review['version'], 'revision': review['revision']}
+        choice = {'id': listing[0]['id'], 'pairs': [[1, 1]]}
+        duplicate_coverage = {**common, 'files': [choice, {'id': '2', 'pairs': [[1, 1]]}]}
+        self.assertEqual(self.client.post(path, json=duplicate_coverage).status_code, 422)
+        coercion = {**common, 'files': [{'id': '2', 'pairs': [[True, 1]]}]}
+        self.assertEqual(self.client.post(path, json=coercion).status_code, 422)
+        stale = {**common, 'version': review['version'] + 1, 'files': [choice]}
+        self.assertEqual(self.client.post(path, json=stale).status_code, 409)
+        self.assertEqual(self.client.post(path, json={**common, 'files': [choice]}).status_code, 200)
+        self.assertEqual(self.app.state.store.get_task(ctx.task_id).state, TaskState.QUEUED)
+        self.assertEqual(self.client.get(path).status_code, 409)
+
     def test_reconcile_preserves_manifest_and_only_queues_readback(self):
         from cinedock.core.contracts import ParsedResource, TaskState
         ctx = PipelineContext(RawMessage('@test', '1', 'test'))

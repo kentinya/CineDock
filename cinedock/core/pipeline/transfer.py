@@ -16,7 +16,9 @@ from ..contracts import (
     TransferUncertain,
 )
 from ..media import (
+    file_episode_pairs,
     is_episodic,
+    manifest_episode_pairs,
     pairs_label,
     summarize_pairs,
 )
@@ -195,8 +197,23 @@ class _TransferMixin(_DeliveryMixin):
             ctx.state = TaskState.QUEUED
             self.store.save_task(ctx)
             return False
+        if ns["phase"] != "ready":
+            return True  # 已发送的任务只核验，不因分享后来变化就放弃已发送的清单
+        if ctx.meta.get("file_selection") and hasattr(storage, "recheck_file_review"):
+            try:
+                with self.scope(ctx):
+                    await storage.recheck_file_review(ctx)
+            except (NeedsManual, ShareUnavailable) as exc:
+                await self._discard_transfer_plan(ctx, storage)
+                await self._fail(ctx, f"人工选择待重新确认：{exc}", retry_from=TaskState.QUEUED, auto_retry=False)
+                return False
+            except StorageBusy:
+                raise
+            except Exception as exc:
+                await self._fail(ctx, f"发送前重新读取人工清单失败：{exc}", retry_from=TaskState.QUEUED)
+                return False
         # 尚未发送：等待期间其他任务可能已入库同一分享或部分集，发送前重新核对。
-        return ns["phase"] != "ready" or await self._recheck_manifest(ctx, storage, provider_name)
+        return await self._recheck_manifest(ctx, storage, provider_name)
 
     async def _send_or_verify(self, ctx: PipelineContext, storage) -> dict | None:
         """发送一次转存或只读核验，返回完整核验的回执；结果不明时转待人工，已落库并返回 None。"""
@@ -277,15 +294,7 @@ class _TransferMixin(_DeliveryMixin):
         manifest["missing"] = missing
         manifest["files"] = [f for f in manifest["files"] if f["name"] in arrived]
         if manifest.get("episodes"):
-            pairs = sorted({(f.get("season"), f["episode"]) for f in manifest["files"] if type(f.get("episode")) is int})
-            seasons = {season for season, _ in pairs}
-            manifest["episodes"] = sorted({ep for _, ep in pairs})
-            manifest["season"] = seasons.pop() if len(seasons) == 1 else None
-            if manifest.get("pairs") and manifest["season"] is None:
-                manifest["pairs"] = [list(pair) for pair in pairs]  # 仍跨多季
-            elif manifest.pop("pairs", None) is not None:
-                ns.get("identity", {}).pop("pairs", None)  # 只剩一季：按季与集数记录
-            self._adopt_manifest(ctx, manifest)
+            self._update_manifest_pairs(ctx, manifest)
         ctx.log(f"按已到的 {len(arrived)} 个文件继续；没到的 {len(missing)} 个不转存、不记为已入库："
                 f"{'、'.join(missing[:3])}{' 等' if len(missing) > 3 else ''}")
 
@@ -367,6 +376,11 @@ class _TransferMixin(_DeliveryMixin):
                 keys.append(f"{storage_name}:{ctx.save_dir_cid}:episode:tmdb:{work['tmdb']}|S{season:02d}|E{ep:02d}")
         return keys
 
+    def _update_manifest_pairs(self, ctx: PipelineContext, manifest: dict) -> None:
+        manifest["pairs"] = manifest_episode_pairs(manifest["files"])
+        manifest["season"], manifest["episodes"] = summarize_pairs(manifest["pairs"])
+        self._adopt_manifest(ctx, manifest)
+
     @staticmethod
     def _adopt_manifest(ctx: PipelineContext, manifest: dict) -> None:
         """分享清单是集数的事实来源；记录与消息提示的差异，去重身份随之更新。
@@ -438,27 +452,39 @@ class _TransferMixin(_DeliveryMixin):
             if not manifest.get("episodes"):
                 return True
             stored = {tuple(pair) for pair in self._stored_pairs(ctx, view, provider_name)}
-            remaining = [f for f in manifest["files"] if (f.get("season"), f.get("episode")) not in stored]
+            remaining = []
+            for file in manifest["files"]:
+                pairs = file_episode_pairs(file)
+                # 一个合并文件不可拆分。不能缩小它的集数元数据后照常转存整个文件。
+                if pairs and pairs.issubset(stored):
+                    continue
+                if pairs & stored:
+                    await self._discard_transfer_plan(ctx, storage)
+                    await self._fail(ctx, f"「{file['name']}」已有部分集入库，不能仅转存缺集；请选择逐集文件",
+                                     retry_from=TaskState.QUEUED, auto_retry=False)
+                    return False
+                remaining.append(file)
             if remaining:
                 if len(remaining) < len(manifest["files"]):
                     manifest["files"] = remaining
-                    manifest["pairs"] = [[f["season"], f["episode"]] for f in remaining]
-                    manifest["season"], manifest["episodes"] = summarize_pairs(manifest["pairs"])
-                    self._adopt_manifest(ctx, manifest)
+                    self._update_manifest_pairs(ctx, manifest)
                     ns["content_keys"] = self._content_keys(storage.name, ctx)
                     ctx.log("部分集已由其他任务转存，重新筛选缺集")
                     self.store.save_task(ctx)
                 return True
             reason = "分享内各集均已收录"
+        await self._discard_transfer_plan(ctx, storage)
+        self._stop_transfer(ctx, reason)
+        return False
+
+    async def _discard_transfer_plan(self, ctx: PipelineContext, storage) -> None:
         if hasattr(storage, "discard"):
             try:
                 with self.scope(ctx):
                     await storage.discard(ctx)
-            except Exception as exc:  # noqa: BLE001 - 空暂存目录残留不影响去重结果
+            except Exception as exc:  # noqa: BLE001 - 不影响去重，且非空目录绝不删除
                 log.warning("清理未使用的暂存目录失败：%s", exc)
         self._drop_transfer_plan(ctx)
-        self._stop_transfer(ctx, reason)
-        return False
 
     async def _transfer_rejected(self, ctx: PipelineContext, storage, exc: TransferRejected) -> None:
         """网盘明确拒绝且暂存目录为空：没有发生转存。分享已不可用时清掉暂存目录、不再重试；暂存目录已不在了

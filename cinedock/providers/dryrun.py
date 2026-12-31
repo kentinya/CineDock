@@ -179,9 +179,13 @@ class DryRunStorage(ShareStorage):
                 "path": [{"id": "0", "name": "根目录"}], "total_entries": len(dirs), "via": "dryrun",
                 "next_offset": offset + len(page) if offset + len(page) < len(dirs) else None}
 
+    async def transfer_listing(self, ctx: PipelineContext) -> list[dict]:
+        if ctx.parsed.ed2k and not ctx.parsed.share_code:
+            return ed2k_listing(ctx.parsed)
+        return _SampleShare(ctx.parsed).iterdir()
+
     async def prepare(self, ctx: PipelineContext) -> dict[str, Any]:
-        listing = ed2k_listing(ctx.parsed) if ctx.parsed.ed2k and not ctx.parsed.share_code else _SampleShare(ctx.parsed).iterdir()
-        selection = await self.select(ctx, listing)
+        selection = await self.select(ctx, await self.transfer_listing(ctx))
         parent = int(ctx.save_dir_cid)
         stage = ensure_task_directory(ctx, self.drive.iterdir(parent), lambda name: self.drive.mkdir(parent, name))
         return {"to_cid": parent, "staging_cid": stage, **selection}

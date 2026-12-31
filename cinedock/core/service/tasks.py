@@ -9,8 +9,10 @@ from dataclasses import asdict
 from typing import Any
 
 
-from .. import messages, works
-from ..contracts import ParsedResource, PipelineContext, TaskState
+from .. import messages, runtime, works
+from ..contracts import NeedsManual, ParsedResource, PipelineContext, ShareUnavailable, TaskState
+from ..file_selection import validate_choices
+from ..media import is_episodic
 from ..validation import MEDIA_SCHEMA, validate_resource
 from .base import _BUSY, ConflictError, NotFoundError, ServiceBase
 
@@ -54,7 +56,53 @@ class TaskOpsMixin(ServiceBase):
             out.append("reparse")
         if messages.correctable(ctx):
             out.append("correct")
+        if self._file_reviewer(ctx):
+            out.append("select_files")
         return out
+
+    def _file_reviewer(self, ctx: PipelineContext):
+        storage = ctx.meta.get("storage") or {}
+        if (ctx.state != TaskState.FAILED or not ctx.parsed or not ctx.parsed.has_link()
+                or storage.get("manifest") or storage.get("landed")
+                or (ctx.meta.get("task") or {}).get("retry_from") != TaskState.QUEUED.value):
+            return None
+        try:
+            name = runtime.storage_name(ctx, self.pipeline.task_config(ctx))
+            provider = self.pipeline.reg.get_provider("storage", name)
+        except KeyError:
+            return None
+        return getattr(provider, "review_files", None) if hasattr(provider, "transfer_listing") else None
+
+    async def review_files(self, task_id: str) -> dict:
+        ctx = self._require_context(task_id)
+        review = self._file_reviewer(ctx)
+        if not review:
+            raise ConflictError("只有尚未发出转存的失败任务可以人工选文件")
+        try:
+            with self.pipeline.scope(ctx):
+                return await review(ctx)
+        except (NeedsManual, ShareUnavailable) as exc:
+            raise ValueError(str(exc)) from exc
+
+    def queue_file_selection(self, task_id: str, *, version: int, revision: str, files: list[dict]) -> None:
+        ctx = self._require_context(task_id)
+        if not self._file_reviewer(ctx):
+            raise ConflictError("只有尚未发出转存的失败任务可以人工选文件")
+        if ctx.version != version:
+            raise ConflictError("任务已更新，请重新读取文件清单")
+        validate_choices(files)
+        episodic = is_episodic(ctx.parsed, ctx.meta.get("tmdb"))
+        if episodic and any(not file["pairs"] for file in files):
+            raise ValueError("请为所有选中的剧集文件指定季集")
+        if not episodic and (len(files) != 1 or files[0]["pairs"]):
+            raise ValueError("电影只能选择一个正片，不应指定季集")
+        ctx.meta["file_selection"] = {"revision": revision, "files": files}
+        task = ctx.ns("task")
+        task["generation"] = task.get("generation", 0) + 1
+        task.pop("no_auto_retry", None)
+        ctx.state = TaskState.QUEUED
+        ctx.log(f"管理端确认了 {len(files)} 个文件，重新核对分享和库存后转存")
+        self._update(ctx, expected=TaskState.FAILED, reset_retries=True)
 
     async def bulk(self, action: str, task_ids: list[str], *, save_dir_alias: str | None = None) -> list[dict[str, Any]]:
         """逐条批准 / 忽略 / 重试 / 重新识别，一条失败不影响其余。
@@ -157,6 +205,7 @@ class TaskOpsMixin(ServiceBase):
         ctx.meta.pop("preference", None)
         ctx.meta.pop("external_library", None)
         ctx.meta.pop("share", None)  # 重新识别后不再沿用旧分享探测清单，避免关闭 share_probe 时误用旧 pairs 跳过新集
+        ctx.meta.pop("file_selection", None)
         ctx.meta.pop("storage", None)  # 无远端写检查点，显式重新解析可重新选择 Provider。
         ctx.ns("task").pop("approved_by_user", None)
         ctx.meta["parse_request"] = {"bypass_cache": True}  # 人工要求重新解析，不复用缓存结果
@@ -231,6 +280,7 @@ class TaskOpsMixin(ServiceBase):
         identity_changed = any(before.get(key) != getattr(ctx.parsed, key) for key in ("title", "year", "media_type"))
         qual_or_ep_changed = any(before.get(key) != getattr(ctx.parsed, key) for key in ("resolution", "season", "episodes"))
         if share_changed or identity_changed or qual_or_ep_changed:
+            ctx.meta.pop("file_selection", None)
             ctx.meta.pop("external_library", None)
             task_ns = ctx.ns("task")
             cur_round = int(task_ns.get("approval_round") or 0)

@@ -142,10 +142,11 @@ def _ambiguous_shorthand_tail(end_raw: str, tail: str) -> bool:
     return False
 
 
-def _valid_multi_range(start: int, end: int, *, explicit: bool = False) -> bool:
+def _valid_multi_range(start: int, end: int, *, explicit: bool = False,
+                       max_span: int = _MAX_MULTI_FILE_SPAN) -> bool:
     return (
         0 < start <= end <= 5000
-        and (end - start) < _MAX_MULTI_FILE_SPAN
+        and (end - start) < max_span
         and (explicit or end not in _NOT_EPISODE or (end - start) <= 10)
         and not (1900 <= end <= 2099)
     )
@@ -165,7 +166,9 @@ def _mask_spans(text: str, spans: list[tuple[int, int]]) -> str:
     return ''.join(chars)
 
 
-def parse_episodes_in_filename(filename: str) -> tuple[list[tuple[int | None, int]], bool]:
+def parse_episodes_in_filename(
+    filename: str, *, max_span: int = _MAX_MULTI_FILE_SPAN,
+) -> tuple[list[tuple[int | None, int]], bool]:
     """解析文件名中的所有季集标记，返回 ``([(season, ep), ...], has_unparsed_markers)``。
 
     - 支持完整链式多集（如 ``S01E01-E02-E03``、``S01E01-02-03``、``S01E01-E03.E04``、``S01E01-E02.S01E03``、
@@ -195,7 +198,7 @@ def parse_episodes_in_filename(filename: str) -> tuple[list[tuple[int | None, in
                     unparsed = True
                     break
                 if sep in ('-', '~', '～'):
-                    if _valid_multi_range(prev, val, explicit=True):
+                    if _valid_multi_range(prev, val, explicit=True, max_span=max_span):
                         for ep in range(prev, val + 1):
                             add_pair(season, ep, explicit=True)
                     else:
@@ -217,7 +220,7 @@ def parse_episodes_in_filename(filename: str) -> tuple[list[tuple[int | None, in
                     break
                 if val in _NOT_EPISODE and not (0 < prev < val and (val - prev) <= 10):
                     break
-                if _valid_multi_range(prev, val):
+                if _valid_multi_range(prev, val, max_span=max_span):
                     for ep in range(prev, val + 1):
                         add_pair(season, ep, explicit=True)
                     prev = val
@@ -256,7 +259,7 @@ def parse_episodes_in_filename(filename: str) -> tuple[list[tuple[int | None, in
         if not unparsed:
             for m_cn in _MULTI_CN_RANGE_RE.finditer(tail_rem):
                 a, b = int(m_cn.group(1)), int(m_cn.group(2))
-                if not _valid_multi_range(a, b, explicit=True) or any(ep not in known_eps for ep in range(a, b + 1)):
+                if not _valid_multi_range(a, b, explicit=True, max_span=max_span) or any(ep not in known_eps for ep in range(a, b + 1)):
                     unparsed = True
                     break
         if not unparsed:
@@ -289,7 +292,7 @@ def parse_episodes_in_filename(filename: str) -> tuple[list[tuple[int | None, in
         known_eps = {ep for _, ep in pairs}
         for m_cn in _MULTI_CN_RANGE_RE.finditer(tail_rem):
             a, b = int(m_cn.group(1)), int(m_cn.group(2))
-            if not _valid_multi_range(a, b, explicit=True) or any(ep not in known_eps for ep in range(a, b + 1)):
+            if not _valid_multi_range(a, b, explicit=True, max_span=max_span) or any(ep not in known_eps for ep in range(a, b + 1)):
                 unparsed = True
                 break
         if not unparsed:
@@ -303,7 +306,7 @@ def parse_episodes_in_filename(filename: str) -> tuple[list[tuple[int | None, in
     # 3) 中文区间（如 第1-3集 / 第01至03话）
     for m in _MULTI_CN_RANGE_RE.finditer(name):
         a, b = int(m.group(1)), int(m.group(2))
-        if _valid_multi_range(a, b, explicit=True):
+        if _valid_multi_range(a, b, explicit=True, max_span=max_span):
             for ep in range(a, b + 1):
                 add_pair(file_season, ep, explicit=True)
             covered.append((m.start(), m.end()))
@@ -407,6 +410,19 @@ def summarize_pairs(pairs) -> tuple[int | None, list[int]]:
     """（季, 集）列表 →（唯一的季，跨多季时为 None；去重排序的集号）。"""
     seasons = {season for season, _ in pairs}
     return (seasons.pop() if len(seasons) == 1 else None), sorted({ep for _, ep in pairs})
+
+
+def file_episode_pairs(file: dict) -> set[tuple[int, int]]:
+    """Coverage of one indivisible transfer file (old single-episode manifests remain valid)."""
+    if file.get("pairs"):
+        return {tuple(pair) for pair in file["pairs"]}
+    if type(file.get("season")) is int and type(file.get("episode")) is int:
+        return {(file["season"], file["episode"])}
+    return set()
+
+
+def manifest_episode_pairs(files: list[dict]) -> list[list[int]]:
+    return [list(pair) for pair in sorted({pair for file in files for pair in file_episode_pairs(file)})]
 
 
 def multi_season(pairs) -> list[list[int]] | None:

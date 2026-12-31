@@ -11,6 +11,7 @@ import { MediaCover } from '@/components/app/MediaCover';
 import { Select } from '@/components/app/Select';
 import { Sheet } from '@/components/app/Sheet';
 import { StatusBadge, ToneBadge } from '@/components/app/StatusBadge';
+import { TaskFileReview } from '@/components/TaskFileReview';
 import { CopyLink, TaskLinks } from '@/components/TaskLinks';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -342,6 +343,11 @@ export function TaskDetailSheet({ taskId, onClose, onChanged }: TaskDetailSheetP
                 <p className="break-words">{detail.error}</p>
               </div>
             </div>
+          ) : null}
+
+          {can('select_files') ? (
+            <TaskFileReview key={`${detail.task_id}/${detail.updated_at}`} taskId={detail.task_id} disabled={busy || dirty}
+              onBusy={setBusy} onQueued={() => finish('已确认文件并排队')} />
           ) : null}
 
           {needDirs && dirs?.dirs.length ? (

@@ -1,4 +1,5 @@
-import type { IParsedResource, ITaskDetail, ITaskSummary } from '@/lib/types';
+import type { EpisodePair } from '@/lib/fileSelection';
+import type { IFileReview, IParsedResource, ITaskDetail, ITaskSummary } from '@/lib/types';
 import { get, patch, post, query } from './request';
 
 /** 任务操作的接口（POST /api/tasks/<id>/<endpoint>）。accept-partial：转存只到一部分时按已到的文件继续；
@@ -28,6 +29,10 @@ export const taskApi = {
   /** 修正识别结果，返回更新后的详情。 */
   correct: (taskId: string, values: Partial<IParsedResource>) =>
     patch<ITaskDetail>(`tasks/${taskId}/parsed`, { values }),
+  reviewFiles: (taskId: string) => get<IFileReview>(`tasks/${taskId}/files`),
+  queueFiles: (taskId: string, body: {
+    version: number; revision: string; files: Array<{ id: string; pairs: EpisodePair[] }>;
+  }) => post<{ ok: boolean }>(`tasks/${taskId}/files`, body),
   /** saveDirAlias 只对 approve 生效：统一改存到该目录。reject 对失败或待人工的任务是「忽略」。 */
   batch: (taskIds: string[], action: 'approve' | 'reject' | 'retry' | 'reparse', saveDirAlias?: string) =>
     post<IBatchResult>('tasks/batch', { task_ids: taskIds, action, save_dir_alias: saveDirAlias || null }),

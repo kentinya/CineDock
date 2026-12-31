@@ -262,14 +262,16 @@ class P115Storage(ShareStorage):
             raise RuntimeError(f'115 客户端不可用：读分享、转存与读回核验{NO_COOKIE}（写操作可走 OAuth）')
         return client
 
+    async def transfer_listing(self, ctx: PipelineContext) -> list[dict]:
+        if ctx.parsed.share_code:
+            return await run_blocking(self._list_share_sync, ctx)
+        return ed2k_listing(ctx.parsed)  # 电驴链接：文件名与大小就写在链接里
+
     async def prepare(self, ctx: PipelineContext) -> dict[str, Any]:
         self._require_client()
-        if ctx.parsed.share_code:
-            listing = await run_blocking(self._list_share_sync, ctx)
-        else:  # 电驴链接：文件名与大小就写在链接里
-            listing = ed2k_listing(ctx.parsed)
-            if not listing:
-                raise NeedsManual('电驴链接里没有视频文件')
+        listing = await self.transfer_listing(ctx)
+        if not listing and not ctx.parsed.share_code:
+            raise NeedsManual('电驴链接里没有视频文件')
         selection = await self.select(ctx, listing)
         return await run_blocking(self._stage_sync, ctx, selection)
 
@@ -623,15 +625,15 @@ class P115Storage(ShareStorage):
     @staticmethod
     def _collect_share_videos(share_fs, root: int = 0, max_depth: int = 3) -> list[dict]:
         out = []
-        def walk(cid, depth):
+        def walk(cid, folder):
             for item in share_fs.iterdir(cid):
                 if is_promo(item.get('name', '')):
                     continue
                 if item.get('is_directory') or item.get('is_dir'):
-                    if depth >= max_depth:
+                    if len(folder) >= max_depth:
                         raise NeedsManual('分享目录过深，不能完整核验视频清单')
-                    walk(item['id'], depth + 1)
+                    walk(item['id'], (*folder, item.get('name', '')))
                 elif is_video(item.get('name', '')):
-                    out.append(file_record(item))
-        walk(root, 0)
+                    out.append({**file_record(item), 'folder': list(folder)})
+        walk(root, ())
         return out

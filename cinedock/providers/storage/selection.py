@@ -6,6 +6,7 @@ from typing import Any
 
 from ...core import ai, assist, release, runtime
 from ...core.contracts import AlreadyStored, NeedsManual, PipelineContext, TransferUncertain
+from ...core.file_selection import MAX_FILE_COVERAGE
 from ...core.media import (
     episode_of,
     is_episodic,
@@ -18,6 +19,9 @@ from ...core.media import (
     resolution_rank,
     summarize_pairs,
 )
+
+from . import manual_selection
+from .episode_names import infer_episodes
 
 # 电影分享中小于最大文件该比例的视频视为花絮/样片。
 MOVIE_EXTRA_RATIO = 0.15
@@ -44,6 +48,25 @@ def _movie_choice_problem(videos: list[dict], chosen: str, parsed) -> str | None
     return None
 
 
+def _eligible(video_items: list[dict], episodic: bool) -> list[dict]:
+    video_items = [x for x in video_items if not is_promo(x.get('name', ''))]
+    videos = [x for x in video_items if not is_extra(x.get('name', ''))]
+    if not videos and not episodic:
+        # 原盘、合集的文件名常列出附带内容（如「花絮中字」）：分享里总有正片，按文件名全像花絮时改按大小判断
+        videos = [x for x in video_items if type(x.get('size')) is int and x['size'] >= MOVIE_MIN_SIZE]
+    return videos
+
+
+def _movie_candidates(videos: list[dict]) -> list[dict]:
+    if not videos:
+        return []
+    sizes = [x.get('size') for x in videos]
+    if all(type(size) is int and size > 0 for size in sizes):
+        largest = max(sizes)
+        return [x for x in videos if x['size'] >= largest * MOVIE_EXTRA_RATIO]
+    return videos
+
+
 def _select_video_items(video_items: list[dict], parsed, *, stored=(), scope: str = 'share',
                         hints: dict | None = None, tmdb_ns: dict | None = None) -> dict:
     """确定本次转存的文件。分享清单是集数的事实来源，消息/LLM 给出的集数只作提示。
@@ -60,11 +83,7 @@ def _select_video_items(video_items: list[dict], parsed, *, stored=(), scope: st
     """
     hints = hints or {}
     episodic = is_episodic(parsed, tmdb_ns)
-    video_items = [x for x in video_items if not is_promo(x.get('name', ''))]
-    videos = [x for x in video_items if not is_extra(x.get('name', ''))]
-    if not videos and not episodic:
-        # 原盘、合集的文件名常列出附带内容（如「花絮中字」）：分享里总有正片，按文件名全像花絮时改按大小判断
-        videos = [x for x in video_items if type(x.get('size')) is int and x['size'] >= MOVIE_MIN_SIZE]
+    videos = _eligible(video_items, episodic)
     if not videos:
         raise NeedsManual('分享内未找到正片视频文件')
     names = {x.get('name', '') for x in videos}
@@ -72,10 +91,7 @@ def _select_video_items(video_items: list[dict], parsed, *, stored=(), scope: st
         if name not in names:
             raise NeedsManual(f'方案引用了分享里没有的正片文件：{name}')
     if not episodic:
-        sizes = [x.get('size') for x in videos]
-        if all(type(size) is int and size > 0 for size in sizes):
-            largest = max(sizes)
-            videos = [x for x in videos if x['size'] >= largest * MOVIE_EXTRA_RATIO]
+        videos = _movie_candidates(videos)
         if len(videos) > 1:
             chosen = hints.get('movie_file')
             if not chosen:
@@ -90,15 +106,18 @@ def _select_video_items(video_items: list[dict], parsed, *, stored=(), scope: st
         return {'files': videos, 'episodes': [], 'season': None, 'pairs': []}
 
     detected: list[tuple[dict, list[tuple[int | None, int]], bool]] = []
+    inferred = infer_episodes(videos, parsed.season)
     for x in videos:
         name = x.get('name', '')
-        multi, has_unparsed = parse_episodes_in_filename(name)
+        multi, has_unparsed = parse_episodes_in_filename(name, max_span=MAX_FILE_COVERAGE)
         if has_unparsed:
             raise NeedsManual(f'文件名包含未能完整解析的季集标记「{name}」，需人工确认')
         if len(multi) > 1:
             detected.append((x, multi, True))
             continue
         file_season, ep = episode_of(name)
+        if ep is None and str(x['id']) in inferred:
+            file_season, ep = inferred[str(x['id'])]
         if name in hints.get('episodes', {}):
             hint_season, hint_ep = hints['episodes'][name]
             if ep is not None and ep != hint_ep:
@@ -159,7 +178,7 @@ def _select_video_items(video_items: list[dict], parsed, *, stored=(), scope: st
         needed_in_item = [p for p in relevant if p not in stored_set]
         if needed_in_item:
             span = pairs_text(ps, with_season=True)
-            raise NeedsManual(f'分享内存在单文件多集「{item.get("name", "")}」（覆盖 {span}），需人工确认')
+            raise NeedsManual(f'分享内存在单文件多集「{item.get("name", "")}」（覆盖 {span}），可在人工选文件中确认整段')
     wanted = sorted(set(groups) - stored_set)
     if not wanted:
         covered = set(groups) | {p for _, ps in multi_items for p in ps if target_pairs is None or p in target_pairs}
@@ -202,9 +221,9 @@ def describe_share(share_fs, parsed, *, max_dirs: int = DESCRIBE_MAX_DIRS,
     与转存使用同一套选集规则，但不改识别结果：转存时仍以那时的分享清单为准。
     """
     videos: list[dict] = []
-    queue, listed = [(0, 0)], 0
+    queue, listed = [(0, ())], 0
     while queue:
-        cid, depth = queue.pop(0)
+        cid, folder = queue.pop(0)
         if listed >= max_dirs:
             return {'status': 'incomplete', 'videos': len(videos),
                     'note': f'分享内容较多，只读取了前 {max_dirs} 个目录'}
@@ -221,11 +240,11 @@ def describe_share(share_fs, parsed, *, max_dirs: int = DESCRIBE_MAX_DIRS,
             if is_promo(item.get('name', '')):
                 continue  # 明确的广告目录不占探测预算，也不触发深度限制
             if item.get('is_directory') or item.get('is_dir'):
-                if depth >= 3:
+                if len(folder) >= 3:
                     return {'status': 'issue', 'videos': len(videos), 'note': '分享目录过深，不能完整核验视频清单'}
-                queue.append((item['id'], depth + 1))
+                queue.append((item['id'], (*folder, item.get('name', ''))))
             elif is_video(item.get('name', '')):
-                videos.append(file_record(item))
+                videos.append({**file_record(item), 'folder': list(folder)})
     return _describe_videos(videos, parsed, tmdb_ns=tmdb_ns)
 
 
@@ -351,12 +370,31 @@ class ShareStorage(ai.UsesAI):  # 转人工前的 AI 兜底
                                    scope=ctx.source_rule.get('episodes_from', 'share'),
                                    hints=hints, tmdb_ns=ctx.meta.get('tmdb'))
 
+    @staticmethod
+    def _review_candidates(ctx: PipelineContext, listing: list[dict]) -> list[dict]:
+        episodic = is_episodic(ctx.parsed, ctx.meta.get('tmdb'))
+        videos = _eligible(listing, episodic)
+        if not episodic:
+            if any(_MULTIPART_RE.search(file['name']) for file in videos):
+                raise NeedsManual('电影分享疑似分段（CD1/CD2、上下部），请换完整正片，不能只选一段入库')
+            return _movie_candidates(videos)
+        return videos
+
+    async def review_files(self, ctx: PipelineContext) -> dict:
+        return manual_selection.describe_files(ctx, self._review_candidates(ctx, await self.transfer_listing(ctx)))
+
+    async def recheck_file_review(self, ctx: PipelineContext) -> None:
+        videos = self._review_candidates(ctx, await self.transfer_listing(ctx))
+        manual_selection.verify_catalog(videos, ctx.meta['file_selection']['revision'])
+
     async def select(self, ctx: PipelineContext, listing: list[dict]) -> dict:
         """按规则确定转存文件；规则无法确定时先让 AI 给出方案，方案经同一套规则校验，不过再转人工。"""
+        if plan := ctx.meta.get('file_selection'):
+            return manual_selection.select_files(ctx, self._review_candidates(ctx, listing), plan)
         try:
             return self._select(ctx, listing)
         except NeedsManual as exc:
-            if self._client is None or not runtime.get('ai.assist', True):
+            if getattr(self, '_client', None) is None or not runtime.get('ai.assist', True):
                 raise
             problem = str(exc)
         record = ctx.ns('assist')

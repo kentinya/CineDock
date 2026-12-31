@@ -411,6 +411,144 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         self.service = ManagementService(self.store, self.pipeline, config_path=Path(self.tempdir.name) / 'config.yaml')
         self.store.recover_interrupted()
 
+    async def review_task(self, code, *names, episodes=(1,)):
+        self.cloud.add_share(code, *names)
+        failed = await self.execute(self.task(code, episodes=episodes))
+        self.assertEqual(failed.state, TaskState.FAILED)
+        self.assertIn('select_files', self.service.task_actions(failed))
+        return failed, await self.service.review_files(failed.task_id)
+
+    def queue_review(self, ctx, review, files):
+        self.service.queue_file_selection(ctx.task_id, version=review['version'],
+                                          revision=review['revision'], files=files)
+
+    async def test_manual_episode_variant_selection_does_not_send_from_web(self):
+        ctx, review = await self.review_task('share', 'S01E01.1080p.mkv', 'S01E01.2160p.mkv')
+        self.assertEqual([file['pairs'] for file in review['files']], [[[1, 1]], [[1, 1]]])
+        prior_calls = list(self.cloud.calls)
+        self.queue_review(ctx, review, [{'id': '501', 'pairs': [[1, 1]]}])
+        self.assertEqual(self.cloud.calls, prior_calls)
+        self.assertEqual((await self.execute(ctx)).result['saved_files'], ['S01E01.2160p.mkv'])
+        self.assertEqual(self.cloud.receives()[0][3], ['501'])
+
+    async def test_dual_numbering_requires_confirmation_of_the_displayed_primary(self):
+        name = '凡人修仙传 - S01E133 - 外海风云09 [e104].mp4'
+        ctx, review = await self.review_task('share', name)
+        file, = review['files']
+        self.assertTrue(file['review'])
+        self.assertTrue(file['primary_numbering'])
+        self.assertEqual(file['pairs'], [[1, 133]])
+        self.queue_review(ctx, review, [{'id': file['id'], 'pairs': file['pairs']}])
+        self.assertEqual((await self.execute(ctx)).episode_pairs(), [(1, 133)])
+
+    async def test_manual_review_does_not_publish_only_one_movie_disc(self):
+        self.cloud.add_share('parts', 'Film.CD1.mkv', 'Film.CD2.mkv')
+        ctx = self.task('parts', title='Film', episodes=())
+        ctx.parsed.media_type = 'movie'
+        self.store.save_task(ctx)
+        failed = await self.execute(ctx)
+        self.assertEqual(failed.state, TaskState.FAILED)
+        with self.assertRaisesRegex(ValueError, '不能只选一段'):
+            await self.service.review_files(ctx.task_id)
+        self.assertFalse(self.cloud.receives())
+
+    async def test_manual_bundle_records_all_covered_episodes_only_after_verification(self):
+        name = '一昭成名 - S01E01-E78 - 1080p - 24fps - SDR - H265 - AAC 2.0.mp4'
+        ctx, review = await self.review_task('share', name)
+        coverage = [[1, ep] for ep in range(1, 79)]
+        self.assertEqual(review['files'][0]['pairs'], coverage)
+        self.assertFalse(review['files'][0]['review'])
+        self.queue_review(ctx, review, [{'id': '500', 'pairs': coverage}])
+        self.cloud.before_receive = lambda *_: self.assertFalse(self.store.stored_episode_pairs(
+            works.of(ctx.parsed, {}), '1', 'p115'))
+        done = await self.execute(ctx)
+        self.assertEqual(done.state, TaskState.DONE)
+        self.assertEqual(done.result['saved_files'], [name])
+        self.assertEqual(done.ns('storage')['manifest']['files'][0]['pairs'], coverage)
+        self.assertEqual(self.store.stored_episode_pairs(works.of(ctx.parsed, {}), '1', 'p115'), coverage)
+
+    async def test_manual_bundle_cannot_be_mislabeled_as_just_one_episode(self):
+        ctx, review = await self.review_task('share', '剧集 - S01E01-E63.mp4')
+        self.queue_review(ctx, review, [{'id': '500', 'pairs': [[1, 1]]}])
+        failed = await self.execute(ctx)
+        self.assertEqual(failed.state, TaskState.FAILED)
+        self.assertIn('不能只转其中几集', self.store.get_task_record(ctx.task_id)['error'])
+        self.assertEqual(self.cloud.receives(), [])
+
+    async def test_manual_files_reject_changed_share_before_creating_directory(self):
+        ctx, review = await self.review_task('share', '古灵精探 (5).mkv')
+        self.queue_review(ctx, review, [{'id': '500', 'pairs': [[1, 5]]}])
+        self.cloud.shares['share'][0]['sha1'] = '2' * 40
+        failed = await self.execute(ctx)
+        self.assertEqual(failed.state, TaskState.FAILED)
+        self.assertIn('文件清单已变更', self.store.get_task_record(ctx.task_id)['error'])
+        self.assertEqual(self.cloud.children(1), [])
+        self.assertEqual(self.cloud.receives(), [])
+
+    async def test_manual_selection_does_not_use_stale_task_identity(self):
+        ctx, review = await self.review_task('share', '古灵精探 (5).mkv')
+        self.service.patch_parsed(ctx.task_id, {'season': 2})
+        with self.assertRaisesRegex(ConflictError, '任务已更新'):
+            self.queue_review(ctx, review, [{'id': '500', 'pairs': [[1, 5]]}])
+
+    async def test_manual_bundle_keeps_source_scope(self):
+        ctx, _ = await self.review_task('share', '剧集 - S01E01-E03.mkv')
+        ctx.source_rule['episodes_from'] = 'message'
+        self.store.save_task(ctx)
+        review = await self.service.review_files(ctx.task_id)
+        self.queue_review(ctx, review, [{'id': '500', 'pairs': [[1, 1], [1, 2], [1, 3]]}])
+        self.assertEqual((await self.execute(ctx)).state, TaskState.FAILED)
+        self.assertIn('范围以外', self.store.get_task_record(ctx.task_id)['error'])
+        self.assertEqual(self.cloud.receives(), [])
+
+    async def test_queued_bundle_is_never_sent_after_a_different_task_stores_one_of_its_episodes(self):
+        ctx, review = await self.review_task('package', '剧集.S01E01-E03.mkv', episodes=())
+        self.queue_review(ctx, review, [{'id': '500', 'pairs': [[1, 1], [1, 2], [1, 3]]}])
+        self.cloud.add_share('single', '剧集.S01E02.mkv')
+        single = self.task('single', episodes=(2,))
+        self.store.claim_resource(self.store.get_task(single.task_id), 'p115:1:single',
+                                  content_keys=['p115:1:episode:' + works.claim_key('剧集', 1, 2)])
+        waiting = await self.execute(ctx)
+        self.assertEqual(waiting.state, TaskState.QUEUED)
+        self.assertEqual(waiting.ns('storage')['manifest']['pairs'], [[1, 1], [1, 2], [1, 3]])
+        self.assertEqual((await self.execute(single)).state, TaskState.DONE)
+        failed = await self.execute(ctx)
+        self.assertEqual(failed.state, TaskState.FAILED)
+        self.assertIn('已有部分集入库', self.store.get_task_record(ctx.task_id)['error'])
+        self.assertIsNone(failed.ns('storage').get('manifest'))
+        self.assertEqual([call[1] for call in self.cloud.receives()], ['single'])
+
+    async def test_waiting_manual_checkpoints_reject_share_changes_before_sending(self):
+        ctx, review = await self.review_task('package', '剧集.S01E01-E03.mkv', episodes=())
+        self.queue_review(ctx, review, [{'id': '500', 'pairs': [[1, 1], [1, 2], [1, 3]]}])
+        single = self.task('single', episodes=(2,))
+        self.store.claim_resource(self.store.get_task(single.task_id), 'p115:1:single',
+                                  content_keys=['p115:1:episode:' + works.claim_key('剧集', 1, 2)])
+        waiting = await self.execute(ctx)
+        self.assertEqual(waiting.state, TaskState.QUEUED)
+        self.assertEqual(waiting.ns('storage')['phase'], 'ready')
+        self.store.release_resource(single.task_id)
+        self.cloud.shares['package'][0]['name'] = '改名.S01E01-E03.mkv'
+        self.assertEqual((await self.execute(ctx)).state, TaskState.FAILED)
+        self.assertIn('文件清单已变更', self.store.get_task_record(ctx.task_id)['error'])
+        self.assertFalse(self.cloud.receives())
+
+    async def test_partial_manual_bundle_does_not_commit_unlanded_episodes(self):
+        ctx, review = await self.review_task('package', '剧集.S01E01-E03.mkv', '剧集.S01E04-E05.mkv')
+        self.queue_review(ctx, review, [{'id': '500', 'pairs': [[1, 1], [1, 2], [1, 3]]},
+                                        {'id': '501', 'pairs': [[1, 4], [1, 5]]}])
+        self.cloud.receive_mode['package'] = 'partial'
+        self.assertEqual((await self.execute(ctx)).state, TaskState.NEED_MANUAL)
+        with self.assertRaises(ConflictError):
+            await self.service.review_files(ctx.task_id)
+        await self.service.accept_partial_transfer(ctx.task_id)
+        saved = await self.execute(ctx)
+        self.assertEqual(saved.state, TaskState.DONE)
+        self.assertEqual(saved.episode_pairs(), [(1, 1), (1, 2), (1, 3)])
+        self.assertEqual(self.store.stored_episode_pairs(works.of(ctx.parsed, {}), '1', 'p115'),
+                         [[1, 1], [1, 2], [1, 3]])
+        self.assertEqual(len(self.cloud.receives()), 1)
+
     async def test_manifest_is_committed_before_receive_and_files_are_untouched(self):
         self.cloud.add_share('share', 'Show.S01E01.mkv')
         ctx = self.task()
@@ -2034,6 +2172,74 @@ class TestStorageEpisodeSelection(unittest.TestCase):
         selected = _select_video_items(self.ITEMS, parsed, stored=[[1, 8]])
         self.assertEqual([item["id"] for item in selected["files"]], ["2", "3"])
         self.assertEqual((selected["episodes"], selected["season"]), ([9, 10], 1))
+
+    def test_corroborated_legacy_patterns_from_failed_shares(self):
+        cases = {
+            '[H265]马大帅{:02d}.mkv': (1, 4, 9),
+            '[H265]暗算{:02d}.mkv': (1, 2, 3),
+            '我和僵屍有個約會{:02d}.ts': (1, 2, 3),
+            '滤镜_{:02d}_4K HDR.mp4': (17, 20, 22),
+            'TVB Drama 劍魔獨孤求敗 1080P {:d}_21 - 國語中字.mp4': (1, 2, 3),
+        }
+        for pattern, episodes in cases.items():
+            with self.subTest(pattern):
+                files = [{'id': str(ep), 'name': pattern.format(ep)} for ep in reversed(episodes)]
+                result = _select_video_items(files, ParsedResource(media_type='tv'), stored=[[1, episodes[0]]])
+                self.assertEqual(result['episodes'], list(episodes[1:]))
+        files = [{'id': str(i), 'name': name} for i, name in enumerate([
+            '1-01.烦恼的生日-720P 高清-AVC.mp4', '10-10.老婆是自己的好-720P 高清-AVC.mp4',
+            '100-100.唔食最安全-720P 高清-AVC.mp4',
+        ])]
+        self.assertEqual(_select_video_items(files, ParsedResource(media_type='tv'))['episodes'], [1, 10, 100])
+
+    def test_long_bundle_is_not_received_automatically_but_is_ignored_if_already_stored(self):
+        from cinedock.core.contracts import AlreadyStored, NeedsManual
+
+        files = [{'id': '1', 'name': '砚边青梅 - S03E01-E63 - 1080p - 30fps - SDR - H265 - AAC 2.0.mp4'}]
+        parsed = ParsedResource(media_type='tv', season=3)
+        with self.assertRaisesRegex(NeedsManual, '单文件多集'):
+            _select_video_items(files, parsed)
+        with self.assertRaises(AlreadyStored):
+            _select_video_items(files, parsed, stored=[[3, i] for i in range(1, 64)])
+
+    def test_total_suffix_does_not_confirm_a_later_season(self):
+        from cinedock.core.contracts import NeedsManual
+
+        files = [{'id': str(ep), 'name': f'TVB Drama 劍魔獨孤求敗 1080P {ep}_21 - 國語中字.mp4'}
+                 for ep in (1, 2, 3)]
+        with self.assertRaises(NeedsManual):
+            _select_video_items(files, ParsedResource(media_type='tv', season=4))
+
+    def test_roman_part_needs_corroboration_for_season(self):
+        from cinedock.core.contracts import NeedsManual
+
+        files = [{'id': str(i), 'name': f'本港台 - 我和殭屍有個約會 IIEP{i:02}双语简繁字幕.mkv'}
+                 for i in (1, 2, 3)]
+        with self.assertRaises(NeedsManual):
+            _select_video_items(files, ParsedResource(media_type='tv'))
+        with self.assertRaises(NeedsManual):
+            _select_video_items(files, ParsedResource(media_type='tv', season=1))
+        self.assertEqual(_select_video_items(files, ParsedResource(media_type='tv', season=2))['pairs'],
+                         [[2, 1], [2, 2], [2, 3]])
+        for file in files:
+            file['folder'] = ['Season 2']
+        self.assertEqual(_select_video_items(files, ParsedResource(media_type='tv'))['season'], 2)
+
+    def test_legacy_inference_does_not_guess_copy_numbers_or_technical_digits(self):
+        from cinedock.core.contracts import NeedsManual
+
+        examples = [
+            ['陀枪师姐1 (7).mkv', '陀枪师姐1 (5).mkv', '陀枪师姐1 (3).mkv'],
+            ['古灵精探 (5).mkv', '古灵精探 (9).mkv', '古灵精探 (7).mkv'],
+            ['进击的巨人完结篇前篇.mp4', '进击的巨人完结篇后篇.mp4'],
+            ['剧集720.mkv', '剧集480.mkv', '剧集576.mkv'],
+            ['马大帅01.mkv', '马大帅02.mkv'],
+            ['马大帅01.mkv', '马大帅01.mp4', '马大帅02.mkv', '马大帅03.mkv'],
+        ]
+        for names in examples:
+            with self.subTest(names=names), self.assertRaisesRegex(NeedsManual, '无法从文件名识别集号'):
+                _select_video_items([{'id': str(i), 'name': name} for i, name in enumerate(names)],
+                                    ParsedResource(media_type='tv'))
 
     def test_empty_llm_episodes_still_select_from_filenames(self):
         selected = _select_video_items(self.ITEMS, ParsedResource(media_type="tv"))

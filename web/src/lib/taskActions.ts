@@ -2,7 +2,7 @@
 import type { TaskEndpoint } from '@/api/tasks';
 import type { IParsedResource, TaskActionName } from '@/lib/types';
 
-export type PostedAction = Exclude<TaskActionName, 'correct'>;
+export type PostedAction = Exclude<TaskActionName, 'correct' | 'select_files'>;
 
 export const ACTION_ENDPOINT: Record<PostedAction, TaskEndpoint> = {
   approve: 'approve', reject: 'reject', dismiss: 'reject', retry: 'retry', reparse: 'reparse',
