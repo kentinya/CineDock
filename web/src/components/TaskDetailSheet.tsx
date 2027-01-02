@@ -175,6 +175,35 @@ export function TaskDetailSheet({ taskId, onClose, onChanged }: TaskDetailSheetP
     }
   };
 
+  const confirmRetention = async () => {
+    if (!detail) return;
+    setBusy(true);
+    setActionError('');
+    try {
+      const { version, revision, files, missing } = await taskApi.reviewRetention(detail.task_id);
+      if (!(await confirmDialog({
+        title: '人工确认并保留？',
+        description: '请先确认下列文件就是你要的。确认后，按实际已到的文件登记，不要求大小或 SHA-1 与原清单一致。不重新转存、改名或删除。',
+        details: [
+          ...files.map((file) => ({
+            label: file.name,
+            value: `实际 ${file.size.toLocaleString()} 字节；清单 ${file.expected_size?.toLocaleString() ?? '未知'}${file.expected_size == null ? '' : ' 字节'}${file.sha1_mismatch ? '；SHA-1 不一致或不可核对' : ''}`,
+          })),
+          ...(missing.length ? [{ label: '未落盘，不登记', value: missing.join('\n') }] : []),
+        ],
+        confirmText: '人工确认并保留',
+      }))) return;
+      await taskApi.confirmRetention(detail.task_id, { version, revision });
+      finish('已排队：人工确认并保留');
+    } catch (err) {
+      const msg = errorMessage(err, '人工确认失败');
+      setActionError(msg);
+      toast.error(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const backdrop = parsed?.raw_fields?.backdrop_path as string | undefined;
   const tmdbid = parsed?.raw_fields?.tmdbid as number | undefined;
   const meta = (detail?.context.meta ?? {}) as TaskMeta;
@@ -226,6 +255,11 @@ export function TaskDetailSheet({ taskId, onClose, onChanged }: TaskDetailSheetP
           {can('accept_partial') ? (
             <Button variant={primaryAction === 'accept_partial' ? 'default' : 'outline'} size="sm" disabled={busy} onClick={() => void run('accept_partial')}>
               <Check />按已到的{partial ? ` ${partial.landed} 个` : '文件'}继续
+            </Button>
+          ) : null}
+          {can('confirm_retain') ? (
+            <Button variant="outline" size="sm" disabled={busy} onClick={() => void confirmRetention()}>
+              <Check />人工确认并保留
             </Button>
           ) : null}
           {can('abandon') ? (
@@ -295,6 +329,7 @@ export function TaskDetailSheet({ taskId, onClose, onChanged }: TaskDetailSheetP
             <div className="relative min-w-0 flex-1 space-y-2">
               <div className="flex flex-wrap items-center gap-2">
                 <StatusBadge state={detail.state} />
+                {detail.context.result?.manual_retained === true ? <ToneBadge tone="info">人工确认</ToneBadge> : null}
                 {parsed?.year ? <span className="font-mono text-xs text-muted-foreground">{parsed.year}</span> : null}
                 {tmdbid ? <span className="font-mono text-xs text-success-ink">TMDB #{tmdbid}</span> : null}
               </div>
@@ -346,7 +381,8 @@ export function TaskDetailSheet({ taskId, onClose, onChanged }: TaskDetailSheetP
           ) : null}
 
           {can('select_files') ? (
-            <TaskFileReview key={`${detail.task_id}/${detail.updated_at}`} taskId={detail.task_id} disabled={busy || dirty}
+            <TaskFileReview key={`${detail.task_id}/${detail.updated_at}`} taskId={detail.task_id}
+              title={parsed?.title ?? detail.title ?? ''} disabled={busy || dirty}
               onBusy={setBusy} onQueued={() => finish('已确认文件并排队')} />
           ) : null}
 

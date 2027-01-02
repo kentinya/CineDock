@@ -6,7 +6,7 @@ import json
 import re
 
 from ...core.contracts import AlreadyStored, NeedsManual, PipelineContext
-from ...core.file_selection import MAX_FILE_COVERAGE, validate_choices
+from ...core.file_selection import MAX_FILE_COVERAGE, file_name_key, validate_choices
 from ...core.media import episode_of, is_episodic, manifest_episode_pairs, parse_episodes_in_filename, summarize_pairs
 from .episode_names import infer_episodes
 
@@ -84,6 +84,16 @@ def describe_files(ctx: PipelineContext, videos: list[dict]) -> dict:
     return {'version': ctx.version, 'revision': _revision(catalog), 'episodes': episodic, 'files': files}
 
 
+def _check_rename_collisions(files: list[dict]) -> None:
+    # No swaps or replacing another selected file, even if that file also has a new name.
+    originals: dict[str, set[str]] = {}
+    for file in files:
+        originals.setdefault(file_name_key(file['name']), set()).add(file['id'])
+    for file in files:
+        if (target := file.get('rename_to')) and originals.get(file_name_key(target), set()) - {file['id']}:
+            raise NeedsManual(f'新文件名「{target}」与另一个选中文件冲突，请换一个名字')
+
+
 def select_files(ctx: PipelineContext, videos: list[dict], plan: dict) -> dict:
     try:
         validate_choices(plan['files'])
@@ -133,6 +143,10 @@ def select_files(ctx: PipelineContext, videos: list[dict], plan: dict) -> dict:
         if name in names:
             raise NeedsManual(f'选中的文件重名「{name}」，不能在同一个任务目录核验')
         names.add(name)
+        if (target := item.get('rename_to')) and target != name:
+            if target.rpartition('.')[2].lower() != name.rpartition('.')[2].lower() or '.' not in target:
+                raise NeedsManual(f'「{name}」重命名必须保留原扩展名')
+            source = {**source, 'rename_to': target}
         if len(pairs) == 1:
             season, ep = next(iter(pairs))
             files.append({**source, 'season': season, 'episode': ep})
@@ -142,6 +156,7 @@ def select_files(ctx: PipelineContext, videos: list[dict], plan: dict) -> dict:
         raise AlreadyStored('所选文件覆盖的各集均已入库')
     if not episodic and len(files) != 1:
         raise NeedsManual('请选择一个电影正片文件')
+    _check_rename_collisions(files)
     pairs = manifest_episode_pairs(files)
     season, episodes = summarize_pairs(pairs)
     return {'files': files, 'season': season, 'episodes': episodes, 'pairs': pairs}

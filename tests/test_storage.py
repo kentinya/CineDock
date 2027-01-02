@@ -469,6 +469,89 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         self.queue_review(ctx, review, [{'id': file['id'], 'pairs': file['pairs']}])
         self.assertEqual((await self.execute(ctx)).episode_pairs(), [(1, 133)])
 
+    async def test_manual_rename_only_changes_the_verified_copy(self):
+        original = '剧集 - S01E133 [e104].mp4'
+        target = '剧集 - S01E104.mp4'
+        ctx, review = await self.review_task('share', original)
+        prior_calls = list(self.cloud.calls)
+        self.queue_review(ctx, review, [{'id': '500', 'pairs': [[1, 104]], 'rename_to': target}])
+        self.assertEqual(self.cloud.calls, prior_calls)
+
+        def before_rename(op, fid):
+            if op == 'rename':
+                checkpoint = self.store.get_task(ctx.task_id)
+                self.assertEqual(checkpoint.state, TaskState.STORED)
+                self.assertTrue(checkpoint.ns('storage')['rename_pending'])
+                item, = checkpoint.result['landed']
+                self.assertEqual(int(item['id']), fid)
+                self.assertEqual(item['name'], original)
+
+        self.cloud.before_mutation = before_rename
+        done = await self.execute(ctx)
+        self.assertEqual(done.state, TaskState.DONE)
+        self.assertEqual(done.result['saved_files'], [target])
+        self.assertEqual(self.cloud.children(done.result['staging_cid'])[0]['name'], target)
+        self.assertEqual(self.cloud.shares['share'][0]['name'], original)
+        self.assertEqual(self.store.stored_episode_pairs(works.of(ctx.parsed, {}), '1', 'p115'), [[1, 104]])
+
+    async def test_manual_rename_uncertain_write_recovers_without_another_receive_or_rename(self):
+        ctx, review = await self.review_task('share', '剧集 - S01E104 [e99].mp4')
+        self.queue_review(ctx, review, [{'id': '500', 'pairs': [[1, 104]], 'rename_to': '剧集.S01E104.mp4'}])
+        rename = self.cloud.fs_rename
+
+        def timed_out(pair):
+            rename(pair)
+            raise TimeoutError('changed the name but could not return the response')
+
+        with patch.object(self.cloud, 'fs_rename', side_effect=timed_out):
+            failed = await self.execute(ctx)
+        self.assertEqual(failed.state, TaskState.FAILED)
+        self.assertEqual(failed.ns('task')['retry_from'], TaskState.STORED.value)
+        self.assertIn('不会重新转存', self.store.get_task_record(ctx.task_id)['error'])
+        self.reopen()
+        await self.service.retry(ctx.task_id)
+        done = await self.execute(ctx)
+        self.assertEqual(done.state, TaskState.DONE)
+        self.assertEqual(done.result['saved_files'], ['剧集.S01E104.mp4'])
+        self.assertEqual(len(self.cloud.receives()), 1)
+        self.assertEqual(sum(call[0] == 'rename' for call in self.cloud.calls), 1)
+
+    async def test_manual_rename_cannot_target_another_selected_file_or_change_extension(self):
+        ctx, review = await self.review_task('share', '剧集 - S01E01 [e99].mkv', '剧集.S01E02.mkv')
+        picks = [{'id': '500', 'pairs': [[1, 1]]}, {'id': '501', 'pairs': [[1, 2]]}]
+        for target, error in [('剧集.S01E01.mp4', '原扩展名'), ('剧集.S01E02.mkv', '另一个选中文件冲突')]:
+            with self.subTest(target=target):
+                picks[0]['rename_to'] = target
+                self.queue_review(ctx, review, picks)
+                failed = await self.execute(ctx)
+                self.assertEqual(failed.state, TaskState.FAILED)
+                self.assertIn(error, self.store.get_task_record(ctx.task_id)['error'])
+                self.assertFalse(self.cloud.receives())
+                review = await self.service.review_files(ctx.task_id)
+
+    async def test_manual_rename_waits_for_transfer_verification(self):
+        ctx, review = await self.review_task('share', '剧集 - S01E104 [e99].mp4')
+        self.queue_review(ctx, review, [{'id': '500', 'pairs': [[1, 104]], 'rename_to': '剧集.S01E104.mp4'}])
+        self.cloud.receive_mode['share'] = 'corrupt'
+        self.assertEqual((await self.execute(ctx)).state, TaskState.NEED_MANUAL)
+        self.assertFalse(any(call[0] == 'rename' for call in self.cloud.calls))
+
+    async def test_manual_rename_requires_readback_and_does_not_overwrite_new_collision(self):
+        original, target = '剧集 - S01E104 [e99].mp4', '剧集.S01E104.mp4'
+        ctx, review = await self.review_task('share', original)
+        self.queue_review(ctx, review, [{'id': '500', 'pairs': [[1, 104]], 'rename_to': target}])
+        with patch.object(self.cloud, 'fs_rename', return_value={'state': True}):
+            failed = await self.execute(ctx)
+        self.assertEqual(failed.state, TaskState.FAILED)
+        self.assertIn('读回尚未确认', self.store.get_task_record(ctx.task_id)['error'])
+        stage = failed.result['staging_cid']
+        self.cloud.add({'name': target, 'size': 51, 'is_dir': False}, stage)
+        await self.service.retry(ctx.task_id)
+        self.assertEqual((await self.execute(ctx)).state, TaskState.FAILED)
+        self.assertIn('不会覆盖', self.store.get_task_record(ctx.task_id)['error'])
+        self.assertEqual({file['name'] for file in self.cloud.children(stage)}, {original, target})
+        self.assertEqual(len(self.cloud.receives()), 1)
+
     async def test_manual_review_prefills_inferred_siblings_but_not_unknown_names(self):
         _, review = await self.review_task('share', '古灵精探 (5).mkv', '古灵精探 (7).mkv',
                                            '古灵精探 (9).mkv', 'video.mkv')
@@ -596,8 +679,10 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
 
     async def test_partial_manual_bundle_does_not_commit_unlanded_episodes(self):
         ctx, review = await self.review_task('package', '剧集.S01E01-E03.mkv', '剧集.S01E04-E05.mkv')
-        self.queue_review(ctx, review, [{'id': '500', 'pairs': [[1, 1], [1, 2], [1, 3]]},
-                                        {'id': '501', 'pairs': [[1, 4], [1, 5]]}])
+        self.queue_review(ctx, review, [{'id': '500', 'pairs': [[1, 1], [1, 2], [1, 3]],
+                                        'rename_to': '剧集 - S01E01-E03.mkv'},
+                                       {'id': '501', 'pairs': [[1, 4], [1, 5]],
+                                        'rename_to': '剧集 - S01E04-E05.mkv'}])
         self.cloud.receive_mode['package'] = 'partial'
         self.assertEqual((await self.execute(ctx)).state, TaskState.NEED_MANUAL)
         with self.assertRaises(ConflictError):
@@ -605,6 +690,8 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         await self.service.accept_partial_transfer(ctx.task_id)
         saved = await self.execute(ctx)
         self.assertEqual(saved.state, TaskState.DONE)
+        self.assertEqual(saved.result['saved_files'], ['剧集 - S01E01-E03.mkv'])
+        self.assertEqual(sum(call[0] == 'rename' for call in self.cloud.calls), 1)
         self.assertEqual(saved.episode_pairs(), [(1, 1), (1, 2), (1, 3)])
         self.assertEqual(self.store.stored_episode_pairs(works.of(ctx.parsed, {}), '1', 'p115'),
                          [[1, 1], [1, 2], [1, 3]])
@@ -1465,6 +1552,45 @@ class TestTransferRecovery(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(later.state, TaskState.DONE)
         self.assertEqual(self.claims(), 0)
 
+    async def test_retain_partial_refuses_a_changed_file_then_records_only_landed_episodes(self):
+        ctx, stage = await self.partial_task()
+        fid = self.cloud.children(stage)[0]['id']
+        self.cloud.items[fid].update(size=456, sha1='different')
+        review = await self.service.preview_retention(ctx.task_id)
+        self.assertTrue(review['files'][0]['sha1_mismatch'])
+        self.assertEqual(review['missing'], ['S01E02.mkv'])
+        self.service.queue_retention(ctx.task_id, version=review['version'], revision=review['revision'])
+        self.cloud.items[fid]['size'] += 1  # preview and Worker must see the same file facts
+        manual = await self.execute(ctx)
+        self.assertEqual(manual.state, TaskState.NEED_MANUAL)
+        self.assertNotIn('retain_revision', manual.ns('storage'))
+        self.assertIn('文件已变化', self.store.get_task_record(ctx.task_id)['error'])
+        self.assertGreater(self.claims(), 0)
+
+        review = await self.service.preview_retention(ctx.task_id)
+        self.service.queue_retention(ctx.task_id, version=review['version'], revision=review['revision'])
+        done = await self.execute(ctx)
+        self.assertEqual(done.state, TaskState.DONE)
+        self.assertEqual(done.episode_pairs(), [(1, 1)])
+        self.assertTrue(done.result['manual_retained'])
+        self.assertEqual(done.result['landed'][0]['size'], 457)
+        self.assertEqual(done.result['missing'], ['S01E02.mkv'])
+        self.assertEqual(self.claims(), 0)
+        self.assertEqual(len(self.cloud.receives()), 1)
+        self.cloud.add_share('other', 'S01E02.mkv')
+        self.assertEqual((await self.execute(self.task('other', episodes=(2,)))).state, TaskState.DONE)
+
+    async def test_retain_needs_real_matching_files_in_the_task_folder(self):
+        ctx, stage = await self.partial_task()
+        fid = self.cloud.children(stage)[0]['id']
+        self.cloud.items[fid]['name'] = 'SomethingElse.mkv'
+        with self.assertRaisesRegex(ConflictError, '清单外'):
+            await self.service.preview_retention(ctx.task_id)
+        del self.cloud.items[fid]
+        with self.assertRaisesRegex(ConflictError, '没有已落盘'):
+            await self.service.preview_retention(ctx.task_id)
+        self.assertEqual(self.store.get_task(ctx.task_id).state, TaskState.NEED_MANUAL)
+
     async def test_accept_partial_with_extension_case_change_keeps_the_matching_manifest_file(self):
         self.cloud.add_share('share', 'S01E01.TS', 'S01E02.ts')
         self.cloud.receive_mode['share'] = 'not_landed'
@@ -1857,6 +1983,32 @@ class TestCloudDownload(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.cloud.items[fid]["name"], self.DOULUO)
         self.assertEqual(self.cloud.cloud_tasks, {})  # 核验通过后删掉任务记录（不删文件）
         self.assertEqual(self.cloud_calls("cloud_del")[-1], ("cloud_del", [self.HASH], 0))
+
+    async def test_retain_ed2k_size_mismatch_does_not_modify_115(self):
+        manual = await self.waiting_task()
+        self.cloud.cloud_finish(self.HASH)
+        stage = manual.ns('storage')['manifest']['staging_cid']
+        fid = self.cloud.children(stage)[0]['id']
+        self.cloud.items[fid]['size'] -= 123
+        await self.service.reconcile_transfer(manual.task_id)
+        checked = await self.execute(manual)
+        self.assertEqual(checked.state, TaskState.NEED_MANUAL)
+        self.assertIn('大小与清单不一致', self.store.get_task_record(manual.task_id)['error'])
+        # 人工确认应原样保留，即使此前请求过核验后重命名。
+        checked.ns('storage')['manifest']['files'][0]['rename_to'] = 'Renamed.mkv'
+        self.store.save_task(checked)
+        review = await self.service.preview_retention(manual.task_id)
+        expected = review['files'][0]
+        self.assertEqual(expected['expected_size'] - expected['size'], 123)
+        self.service.queue_retention(manual.task_id, version=review['version'], revision=review['revision'])
+        done = await self.execute(manual)
+        self.assertEqual(done.state, TaskState.DONE)
+        self.assertTrue(done.result['manual_retained'])
+        self.assertEqual(done.result['saved_files'], [expected['name']])
+        self.assertEqual(self.cloud.items[fid]['name'], expected['name'])
+        self.assertEqual(len(self.cloud_calls('cloud_add')), 1)
+        for action in ('delete', 'rename', 'cloud_del'):
+            self.assertEqual(self.cloud_calls(action), [])
 
     async def test_an_old_finished_task_for_the_same_link_is_replaced(self):
         """115 只认一次同一个链接：已完成的旧任务记录在时文件不会放进新目录，删掉记录再加。"""

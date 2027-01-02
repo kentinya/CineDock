@@ -2,18 +2,24 @@ import { useState } from 'react';
 import { taskApi } from '@/api/tasks';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { formatFileCoverage, initialFileCoverage, parseFileCoverage } from '@/lib/fileSelection';
+import { episodeFileName, fileRenameTarget, formatFileCoverage, initialFileCoverage, parseFileCoverage } from '@/lib/fileSelection';
 import type { IFileReview, IFileReviewItem } from '@/lib/types';
 import { errorMessage } from '@/lib/utils';
 
-export function TaskFileReview({ taskId, disabled, onQueued, onBusy }: {
+interface FileDraft {
+  coverage: string;
+  renameTo?: string;
+}
+
+export function TaskFileReview({ taskId, title, disabled, onQueued, onBusy }: {
   taskId: string;
+  title: string;
   disabled: boolean;
   onQueued: () => void;
   onBusy: (busy: boolean) => void;
 }) {
   const [catalog, setCatalog] = useState<IFileReview>();
-  const [selected, setSelected] = useState<Record<string, string>>({});
+  const [selected, setSelected] = useState<Record<string, FileDraft>>({});
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
 
@@ -33,9 +39,9 @@ export function TaskFileReview({ taskId, disabled, onQueued, onBusy }: {
   const toggle = (file: IFileReviewItem, checked: boolean) => {
     setError('');
     setSelected((current) => {
-      if (checked && !catalog?.episodes) return { [file.id]: '' };
+      if (checked && !catalog?.episodes) return { [file.id]: { coverage: '' } };
       const next = { ...current };
-      if (checked) next[file.id] = initialFileCoverage(file);
+      if (checked) next[file.id] = { coverage: initialFileCoverage(file) };
       else delete next[file.id];
       return next;
     });
@@ -53,10 +59,10 @@ export function TaskFileReview({ taskId, disabled, onQueued, onBusy }: {
     setSelected((current) => {
       const next = { ...current };
       const covered = new Set<string>();
-      for (const text of Object.values(current)) {
-        if (!text) continue;
+      for (const { coverage } of Object.values(current)) {
+        if (!coverage) continue;
         try {
-          for (const pair of parseFileCoverage(text)) covered.add(pair.join('/'));
+          for (const pair of parseFileCoverage(coverage)) covered.add(pair.join('/'));
         } catch {
           // Keep the user's incomplete edits for them to finish.
         }
@@ -68,11 +74,24 @@ export function TaskFileReview({ taskId, disabled, onQueued, onBusy }: {
         if (used.get(key) !== 1 || covered.has(key)) continue;
         // 旧服务的双编号仍保留原来的显式批量操作。
         const initial = usePrimary && file.prefill === undefined ? formatFileCoverage(file.pairs) : initialFileCoverage(file);
-        if (initial) next[file.id] = initial;
+        if (initial) next[file.id] = { coverage: initial };
       }
       return next;
     });
     setError('');
+  };
+
+  const patchDraft = (id: string, patch: Partial<FileDraft>) => {
+    setError('');
+    setSelected((current) => ({ ...current, [id]: { ...current[id], ...patch } }));
+  };
+
+  const suggestRename = (file: IFileReviewItem, draft: FileDraft) => {
+    try {
+      patchDraft(file.id, { renameTo: episodeFileName(title, draft.coverage, file.name) });
+    } catch (err) {
+      setError(`${file.name}：${errorMessage(err, '无法生成文件名')}`);
+    }
   };
 
   const submit = async () => {
@@ -82,7 +101,9 @@ export function TaskFileReview({ taskId, disabled, onQueued, onBusy }: {
     try {
       const files = catalog.files.filter((file) => Object.hasOwn(selected, file.id)).map((file) => {
         try {
-          return { id: file.id, pairs: catalog.episodes ? parseFileCoverage(selected[file.id]) : [] };
+          const draft = selected[file.id];
+          return { id: file.id, pairs: catalog.episodes ? parseFileCoverage(draft.coverage) : [],
+            rename_to: catalog.can_rename ? fileRenameTarget(file.name, draft.renameTo ?? '') : undefined };
         } catch (err) {
           throw new Error(`${file.name}：${errorMessage(err, '季集填写有误')}`);
         }
@@ -115,6 +136,7 @@ export function TaskFileReview({ taskId, disabled, onQueued, onBusy }: {
             <p className="text-xs leading-5 text-muted-foreground">
               只会转存勾选的文件，发送前还会核对分享和库存。
               {catalog.episodes ? '勾选时会带入可用的候选季集，请核对或修改。没有候选时需手动填写；合并文件只能整段接收。' : '电影请选择一个正片。'}
+              {catalog.can_rename ? '新文件名可留空；只会在转存核验后对落地文件改名。' : ''}
             </p>
             <div className="flex flex-wrap gap-2">
               <Input className="min-w-32 flex-1" aria-label="搜索分享文件" placeholder="按文件名或目录筛选"
@@ -130,6 +152,7 @@ export function TaskFileReview({ taskId, disabled, onQueued, onBusy }: {
             <ul className="max-h-80 space-y-2 overflow-auto">
               {visible?.map((file) => {
                 const checked = Object.hasOwn(selected, file.id);
+                const draft = checked ? selected[file.id] : null;
                 const suggested = formatFileCoverage(file.pairs);
                 const canPrefill = file.prefill ?? !file.review;
                 const label = !suggested ? '未识别'
@@ -151,12 +174,26 @@ export function TaskFileReview({ taskId, disabled, onQueued, onBusy }: {
                       <>
                         <p className="pl-5 text-muted-foreground">{label}
                           {suggested ? `：${suggested}` : ''}</p>
-                        {checked ? (
+                        {draft ? (
                           <Input aria-label={`${file.name} 覆盖的季集`} placeholder="S01:1-3,5"
-                            value={selected[file.id]} disabled={disabled}
-                            onChange={(event) => setSelected((current) => ({ ...current, [file.id]: event.target.value }))} />
+                            value={draft.coverage} disabled={disabled}
+                            onChange={(event) => patchDraft(file.id, { coverage: event.target.value })} />
                         ) : null}
                       </>
+                    ) : null}
+                    {draft && catalog.can_rename ? (
+                      <div className="space-y-1">
+                        <label className="block text-muted-foreground">
+                          新文件名（选填）
+                          <Input aria-label={`${file.name} 的新文件名`} placeholder="留空保留原名，填写时保留扩展名"
+                            value={draft.renameTo ?? ''} disabled={disabled} maxLength={255}
+                            onChange={(event) => patchDraft(file.id, { renameTo: event.target.value })} />
+                        </label>
+                        {catalog.episodes ? (
+                          <Button size="sm" variant="ghost" disabled={disabled || !draft.coverage.trim()}
+                            onClick={() => suggestRename(file, draft)}>按季集生成文件名</Button>
+                        ) : null}
+                      </div>
                     ) : null}
                   </li>
                 );

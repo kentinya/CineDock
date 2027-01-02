@@ -116,6 +116,7 @@ class TestManagementApi(WebCase):
             response = self.client.get(path)
         self.assertEqual(response.status_code, 200, response.text)
         review = response.json()
+        self.assertTrue(review['can_rename'])
         self.assertEqual(review['files'][0]['id'], listing[0]['id'])
         self.assertEqual(review['files'][0]['pairs'], [[1, 1]])
         common = {'version': review['version'], 'revision': review['revision']}
@@ -126,8 +127,13 @@ class TestManagementApi(WebCase):
         self.assertEqual(self.client.post(path, json=coercion).status_code, 422)
         stale = {**common, 'version': review['version'] + 1, 'files': [choice]}
         self.assertEqual(self.client.post(path, json=stale).status_code, 409)
-        self.assertEqual(self.client.post(path, json={**common, 'files': [choice]}).status_code, 200)
-        self.assertEqual(self.app.state.store.get_task(ctx.task_id).state, TaskState.QUEUED)
+        illegal_rename = {**choice, 'rename_to': '../剧集.mp4'}
+        self.assertEqual(self.client.post(path, json={**common, 'files': [illegal_rename]}).status_code, 422)
+        renamed = {**choice, 'rename_to': '剧集 - S01E01.mp4'}
+        self.assertEqual(self.client.post(path, json={**common, 'files': [renamed]}).status_code, 200)
+        queued = self.app.state.store.get_task(ctx.task_id)
+        self.assertEqual(queued.state, TaskState.QUEUED)
+        self.assertEqual(queued.meta['file_selection']['files'], [renamed])
         self.assertEqual(self.client.get(path).status_code, 409)
 
     def test_reconcile_preserves_manifest_and_only_queues_readback(self):
@@ -146,6 +152,40 @@ class TestManagementApi(WebCase):
         self.assertEqual(restored.ns('storage')['manifest'], storage['manifest'])
         self.assertEqual(self.client.post(f'/api/tasks/{ctx.task_id}/reparse').status_code, 409)
         self.assertEqual(self.client.post(f'/api/tasks/{ctx.task_id}/reorganize', json={'conflict': 'keep'}).status_code, 405)
+
+    def test_confirm_retain_is_visible_for_manual_tasks_and_requires_a_fresh_preview(self):
+        from cinedock.providers.storage.p115 import P115Storage
+
+        ctx = PipelineContext(RawMessage('@test', '1', 'test'))
+        ctx.parsed = ParsedResource(is_media=True, share_code='share')
+        ctx.state = TaskState.NEED_MANUAL
+        store = self.app.state.store
+        store.save_task(ctx)
+        detail = f'/api/tasks/{ctx.task_id}'
+        path = f'{detail}/confirm-retain'
+        self.assertIn('confirm_retain', self.client.get(detail).json()['actions'])
+        self.assertEqual(self.client.get(path).status_code, 409)
+        ctx.ns('storage').update(phase='receiving', manifest={'staging_cid': 123, 'files': [
+            {'name': 'Film.mkv', 'size': 100},
+        ]})
+        store.save_task(ctx)
+        with patch.object(P115Storage, '_staged', return_value=[
+            {'id': '1001', 'name': 'Film.mkv', 'size': 95, 'is_dir': False},
+        ]):
+            response = self.client.get(path)
+        self.assertEqual(response.status_code, 200, response.text)
+        preview = response.json()
+        self.assertEqual(preview['files'], [
+            {'name': 'Film.mkv', 'size': 95, 'expected_size': 100, 'sha1_mismatch': False},
+        ])
+        payload = {key: preview[key] for key in ('version', 'revision')}
+        self.assertEqual(self.client.post(path, json={**payload, 'revision': 'bad'}).status_code, 422)
+        self.assertEqual(self.client.post(path, json={**payload, 'version': ctx.version + 1}).status_code, 409)
+        self.assertEqual(self.client.post(path, json=payload).status_code, 200)
+        self.assertEqual(self.client.post(path, json=payload).status_code, 409)
+        queued = store.get_task(ctx.task_id)
+        self.assertEqual(queued.state, TaskState.QUEUED)
+        self.assertEqual(queued.ns('storage')['retain_revision'], payload['revision'])
 
 
     def test_config_validation_returns_422_without_replacing_valid_file(self):

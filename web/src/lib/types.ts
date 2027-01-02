@@ -69,7 +69,7 @@ export interface IDashboard {
 
 export type TaskActionName =
   | 'approve' | 'reject' | 'retry' | 'reparse' | 'correct'
-  | 'reconcile' | 'accept_partial' | 'abandon' | 'dismiss' | 'select_files';
+  | 'reconcile' | 'accept_partial' | 'abandon' | 'dismiss' | 'select_files' | 'confirm_retain';
 
 interface IAlert {
   key: string;
@@ -160,6 +160,7 @@ export interface IFileReview {
   version: number;
   revision: string;
   episodes: boolean;
+  can_rename?: boolean;
   files: IFileReviewItem[];
 }
 

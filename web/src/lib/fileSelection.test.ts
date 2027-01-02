@@ -1,5 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { formatFileCoverage, initialFileCoverage, parseFileCoverage } from './fileSelection';
+import { episodeFileName, fileRenameTarget, formatFileCoverage, initialFileCoverage, parseFileCoverage } from './fileSelection';
+
+describe('renaming manually selected files', () => {
+  it('uses the edited season and episode and preserves the extension', () => {
+    expect(episodeFileName('剧集', 'S01:104', '剧集 - S01E133 [e104].MP4')).toBe('剧集 - S01E104.MP4');
+    expect(episodeFileName('剧:集', 'S02:1-4', '原名.mkv')).toBe('剧 集 - S02E01-E04.mkv');
+  });
+
+  it('does not turn separated episodes or multiple seasons into a continuous range', () => {
+    expect(() => episodeFileName('剧集', 'S01:1,3', '原名.mkv')).toThrow('不连续');
+    expect(() => episodeFileName('剧集', 'S01:1;S02:1', '原名.mkv')).toThrow('跨季');
+  });
+
+  it('keeps renaming opt-in and rejects paths and extension changes', () => {
+    expect(fileRenameTarget('原名.mp4', '  ')).toBeUndefined();
+    expect(fileRenameTarget('原名.mp4', '原名.mp4')).toBeUndefined();
+    expect(fileRenameTarget('原名.mp4', ' 新名.mp4 ')).toBe('新名.mp4');
+    for (const name of ['../新名.mp4', '新目录\\新名.mp4', '不同扩展名.mkv', '剧'.repeat(85) + '.mp4']) {
+      expect(() => fileRenameTarget('原名.mp4', name)).toThrow();
+    }
+  });
+});
 
 describe('coverage on file selection', () => {
   it('fills the suggested primary number or inferred episode even when review is required', () => {

@@ -313,6 +313,7 @@ class StorageProvider(Protocol):
     # - ``extract_links(text, urls) -> dict | None``：从消息正文与超链接提取该网盘可转存的链接；
     # - ``discard(ctx)``：清理 prepare 建立、但因去重而未使用的空暂存目录；
     # - ``reconcile_partial(ctx)``：只读核验，按已经到了的文件出回执（人工选「按已到的文件继续」）；
+    # - ``rename_landed(ctx)``：按已持久化的落地回执完成用户指定的重命名，读回并返回落地文件；不重新转存；
     # - ``ready() -> bool``：凭证是否就绪；``dir_path(cid)``：目录在网盘里的路径（管理台显示真实去向）；
     # - ``library()``：整理用的网盘接口（iterdir / get_attr / mkdir / rename / move / delete，ID 可为 int 或 str；
     #   iterdir 遇到目录已不存在时抛 FileNotFoundError）；

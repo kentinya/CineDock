@@ -101,7 +101,7 @@ def _unsent_failure(what: str, exc: Exception) -> Exception | None:
 
 
 class _WritesMixin:
-    """mkdir / delete 的混合鉴权写入封装。"""
+    """mkdir / rename / delete 的混合鉴权写入封装。"""
 
     def _open_write(self, what: str, call: Callable[[Any], Any]) -> tuple[bool, Any]:
         """用 OAuth 发一次写请求，返回 (是否已执行, 响应)。
@@ -177,6 +177,13 @@ class _WritesMixin:
         if fid is None:
             raise MkdirUnresolved(f"115 接受了建目录「{name}」，但回应里没有可用的目录 ID：{str(resp)[:120]}")
         return {"id": fid, "name": name}
+
+    def rename(self, fid: int, name: str) -> None:
+        """按已核验的落地文件 ID 改名；结果不明不切换线路重发。"""
+        payload = (int(fid), name)
+        done, _ = self._open_write("重命名", lambda c: c.fs_rename_open(payload))
+        if not done:
+            self._cookie_write("重命名", lambda c: c.fs_rename(payload))
 
     def delete(self, fids: list[int]) -> None:
         ids = [int(x) for x in fids]

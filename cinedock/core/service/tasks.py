@@ -10,7 +10,7 @@ from typing import Any
 
 
 from .. import messages, runtime, works
-from ..contracts import NeedsManual, ParsedResource, PipelineContext, ShareUnavailable, TaskState
+from ..contracts import NeedsManual, ParsedResource, PipelineContext, ShareUnavailable, StorageBusy, TaskState
 from ..file_selection import validate_choices
 from ..media import is_episodic
 from ..validation import MEDIA_SCHEMA, validate_resource
@@ -48,6 +48,7 @@ class TaskOpsMixin(ServiceBase):
         if state == TaskState.FAILED:
             out.append("retry")
         if state == TaskState.NEED_MANUAL:
+            out.append("confirm_retain")
             if unknown_transfer:
                 out += ["reconcile", *(["accept_partial"] if storage.get("partial") else []), "abandon"]
         if state in (TaskState.FAILED, TaskState.NEED_MANUAL) and not unknown_transfer and not storage.get("landed"):
@@ -56,11 +57,11 @@ class TaskOpsMixin(ServiceBase):
             out.append("reparse")
         if messages.correctable(ctx):
             out.append("correct")
-        if self._file_reviewer(ctx):
+        if self._file_review_provider(ctx):
             out.append("select_files")
         return out
 
-    def _file_reviewer(self, ctx: PipelineContext):
+    def _file_review_provider(self, ctx: PipelineContext):
         storage = ctx.meta.get("storage") or {}
         if (ctx.state != TaskState.FAILED or not ctx.parsed or not ctx.parsed.has_link()
                 or storage.get("manifest") or storage.get("landed")
@@ -71,26 +72,30 @@ class TaskOpsMixin(ServiceBase):
             provider = self.pipeline.reg.get_provider("storage", name)
         except KeyError:
             return None
-        return getattr(provider, "review_files", None) if hasattr(provider, "transfer_listing") else None
+        return provider if hasattr(provider, "transfer_listing") and hasattr(provider, "review_files") else None
 
     async def review_files(self, task_id: str) -> dict:
         ctx = self._require_context(task_id)
-        review = self._file_reviewer(ctx)
-        if not review:
+        provider = self._file_review_provider(ctx)
+        if not provider:
             raise ConflictError("只有尚未发出转存的失败任务可以人工选文件")
         try:
             with self.pipeline.scope(ctx):
-                return await review(ctx)
+                review = await provider.review_files(ctx)
+                return {**review, "can_rename": callable(getattr(provider, "rename_landed", None))}
         except (NeedsManual, ShareUnavailable) as exc:
             raise ValueError(str(exc)) from exc
 
     def queue_file_selection(self, task_id: str, *, version: int, revision: str, files: list[dict]) -> None:
         ctx = self._require_context(task_id)
-        if not self._file_reviewer(ctx):
+        provider = self._file_review_provider(ctx)
+        if not provider:
             raise ConflictError("只有尚未发出转存的失败任务可以人工选文件")
         if ctx.version != version:
             raise ConflictError("任务已更新，请重新读取文件清单")
         validate_choices(files)
+        if any(file.get("rename_to") is not None for file in files) and not callable(getattr(provider, "rename_landed", None)):
+            raise ValueError("当前存储不支持转存后重命名")
         episodic = is_episodic(ctx.parsed, ctx.meta.get("tmdb"))
         if episodic and any(not file["pairs"] for file in files):
             raise ValueError("请为所有选中的剧集文件指定季集")
@@ -222,6 +227,43 @@ class TaskOpsMixin(ServiceBase):
             raise ConflictError("只有转存结果未知且有清单的任务可以核验")
         return ctx
 
+    def _retention_provider(self, ctx: PipelineContext):
+        storage = ctx.ns("storage")
+        if ctx.state != TaskState.NEED_MANUAL or storage.get("phase") != "receiving" \
+                or not (storage.get("manifest") or {}).get("files"):
+            raise ConflictError("只有待人工且已发出过转存、有清单的任务才能确认保留文件")
+        name = runtime.storage_name(ctx, self.pipeline.task_config(ctx))
+        provider = self.pipeline.reg.providers.get("storage", {}).get(name)
+        if not (hasattr(provider, "preview_retention") and hasattr(provider, "retain_landed")):
+            raise ConflictError("此存储不支持人工确认并保留")
+        return provider
+
+    async def preview_retention(self, task_id: str) -> dict:
+        ctx = self._require_context(task_id)
+        provider = self._retention_provider(ctx)
+        try:
+            with self.pipeline.scope(ctx):
+                return {**await provider.preview_retention(ctx), "version": ctx.version}
+        except (NeedsManual, FileNotFoundError) as exc:
+            raise ConflictError(str(exc)) from exc
+        except StorageBusy:
+            raise
+        except Exception as exc:
+            raise ConflictError("无法读取任务目录，请检查网盘连接后重试") from exc
+
+    def queue_retention(self, task_id: str, *, version: int, revision: str) -> None:
+        ctx = self._require_context(task_id)
+        self._retention_provider(ctx)
+        if ctx.version != version:
+            raise ConflictError("任务已更新，请重新查看已落盘的文件后确认")
+        storage = ctx.ns("storage")
+        for key in ("abandon", "accept_partial", "auto_recheck_run"):
+            storage.pop(key, None)
+        storage["retain_revision"] = revision
+        ctx.state = TaskState.QUEUED
+        ctx.log("管理端确认保留已落盘文件，等待只读复核")
+        self._update(ctx, expected=TaskState.NEED_MANUAL)
+
     async def accept_partial_transfer(self, task_id: str) -> None:
         """转存只到了一部分：只记录已核验的文件，没到的不补转存、不记为已入库（以后可再转存）。"""
         ctx = self._require_unknown_transfer(task_id)
@@ -229,9 +271,10 @@ class TaskOpsMixin(ServiceBase):
         if not storage.get("partial"):
             raise ConflictError("核验时暂存目录里没有能对上清单的部分文件，不能按已到的文件继续")
         storage.pop("abandon", None)
+        storage.pop("retain_revision", None)
         storage["accept_partial"] = True
         ctx.state = TaskState.QUEUED
-        ctx.log("管理端选择按已到的文件继续，只读核验后记录，不补转存没到的文件")
+        ctx.log("管理端选择按已到的文件继续，核验后按原选择处理，不补转存没到的文件")
         self._update(ctx, expected=TaskState.NEED_MANUAL)
 
     async def abandon_transfer(self, task_id: str) -> None:
@@ -239,6 +282,7 @@ class TaskOpsMixin(ServiceBase):
         ctx = self._require_unknown_transfer(task_id)
         storage = ctx.ns("storage")
         storage.pop("accept_partial", None)
+        storage.pop("retain_revision", None)
         storage["abandon"] = True
         ctx.state = TaskState.QUEUED
         ctx.log("管理端选择放弃这次转存，删除暂存目录后忽略")
@@ -249,6 +293,7 @@ class TaskOpsMixin(ServiceBase):
         storage = ctx.ns("storage")
         storage.pop("accept_partial", None)
         storage.pop("abandon", None)
+        storage.pop("retain_revision", None)
         ctx.state = TaskState.QUEUED
         ctx.log("管理端请求只读核验转存，不重发转存请求")
         self._update(ctx, expected=TaskState.NEED_MANUAL)

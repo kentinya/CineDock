@@ -47,24 +47,51 @@ class _TransferMixin(_DeliveryMixin):
     def _complete_transfer(self, ctx: PipelineContext) -> None:
         ctx.state = TaskState.DONE
         ctx.result["verified"] = True
-        ctx.log("115 转存已核验，保留原文件名和任务目录")
+        if ctx.result.get("manual_retained"):
+            ctx.log(f"人工确认并保留 {len(ctx.result['landed'])} 个已落盘文件，未重新转存、改名或删除")
+        else:
+            ctx.log("115 转存及指定的重命名已核验" if ctx.result.get("rename_verified")
+                    else "115 转存已核验，保留原文件名和任务目录")
         self.store.finish_transfer(ctx, overwrite=bool(ctx.ns("storage").get("pending_dedup_commit")))
 
+    async def _finish_stored(self, ctx: PipelineContext, storage=None) -> None:
+        ns = ctx.ns("storage")
+        if ns.get("rename_pending"):
+            if storage is None:
+                storage = self.reg.get_provider("storage", ns["provider"])
+            try:
+                with self.scope(ctx):
+                    landed = await storage.rename_landed(ctx)
+            except StorageBusy:
+                raise
+            except Exception as exc:
+                await self._fail(ctx, f"文件已转存，重命名未完成（不会重新转存）：{exc}",
+                                 retry_from=TaskState.STORED, auto_retry=not isinstance(exc, NeedsManual))
+                return
+            ctx.result.update(landed=landed, saved_files=[file["name"] for file in landed], rename_verified=True)
+            ns["landed"] = landed
+            ns.pop("rename_pending", None)
+        self._complete_transfer(ctx)
+
     async def execute_save(self, ctx: PipelineContext) -> None:
-        """新任务先核验，已核验的恢复任务只补记回执。"""
+        """新任务先核验；恢复已核验的任务只继续改名（如有）和补记回执。"""
         if ctx.state in (TaskState.STORED, TaskState.ORGANIZING):
-            self._complete_transfer(ctx)
+            await self._finish_stored(ctx)
             return
         if ctx.state != TaskState.QUEUED:
             return
         ns = ctx.ns("storage")
         if ns.get("phase") == "stored":
-            self._complete_transfer(ctx)
+            await self._finish_stored(ctx)
             return
 
         provider_name = runtime.storage_name(ctx, self.task_config(ctx))
         storage = self.reg.get_provider("storage", provider_name)
         ns["provider"] = provider_name
+        if (revision := ns.get("retain_revision")) is not None:
+            # 人工确认绝不能落到新转存、放弃删除或重命名的分支。
+            await self._retain_transfer(ctx, storage, provider_name, revision)
+            return
         if ns.get("abandon") and ns.get("phase") == "receiving":
             await self._abandon(ctx, storage)
             return
@@ -79,6 +106,37 @@ class _TransferMixin(_DeliveryMixin):
         ns["landed"] = receipt["landed"]
         ns["phase"] = "stored"
         ns["pending_dedup_commit"] = True
+        if any(file.get("rename_to") for file in ns["manifest"].get("files", ())):
+            ctx.state = TaskState.STORED
+            ns["rename_pending"] = True
+            self.store.save_task(ctx)  # 持久化已核验的落地 ID；改名中断后不再转存
+        await self._finish_stored(ctx, storage)
+
+    async def _retain_transfer(self, ctx: PipelineContext, storage, provider_name: str, revision: str) -> None:
+        ns = ctx.ns("storage")
+        try:
+            if ns.get("phase") != "receiving" or not ns.get("manifest") or not hasattr(storage, "retain_landed"):
+                raise TransferUncertain("当前任务没有可人工确认的转存清单")
+            if not await self._resume_transfer(ctx, storage, provider_name):
+                return
+            with self.scope(ctx):
+                receipt = await storage.retain_landed(ctx, revision)
+            if receipt.get("storage_verified") is not True or not receipt.get("landed"):
+                raise TransferUncertain("没有可确认的已落盘文件")
+        except StorageBusy:
+            raise  # 保留人工操作，冷却后仍只读复核
+        except Exception as exc:
+            ns.pop("retain_revision", None)
+            ctx.state = TaskState.NEED_MANUAL
+            ctx.log(f"人工确认未完成：{exc}")
+            self.store.save_task(ctx, error=f"人工确认未完成：{exc}")
+            return
+
+        self._accept_partial(ctx, receipt)  # 只登记实际存在的文件，没到的集数不能参与去重
+        for key in ("retain_revision", "auto_recheck", "auto_recheck_run", "abandon", "rename_pending"):
+            ns.pop(key, None)
+        ctx.result = receipt
+        ns.update(landed=receipt["landed"], phase="stored", pending_dedup_commit=True)
         self._complete_transfer(ctx)
 
     async def _prepare_transfer(self, ctx: PipelineContext, storage, provider_name: str) -> bool:

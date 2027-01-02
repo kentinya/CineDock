@@ -32,7 +32,7 @@ export function ConfirmHost() {
           </DialogHeader>
         </div>
         {shown?.details?.length ? (
-          <dl className="space-y-2 rounded-lg border border-border bg-muted/50 p-3 text-xs">
+          <dl className="max-h-[45vh] space-y-2 overflow-y-auto rounded-lg border border-border bg-muted/50 p-3 text-xs">
             {shown.details.map((item) => (
               <div key={`${item.label}-${item.value}`} className="min-w-0">
                 <dt className="text-muted-foreground">{item.label}</dt>

@@ -45,6 +45,8 @@ from .drive import (
     share_check,
     share_problem,
 )
+from .file_rename import rename_verified
+from .retention import retention_plan
 from .selection import (
     ShareStorage,
     describe_ed2k,
@@ -296,6 +298,19 @@ class P115Storage(ShareStorage):
         manifest = ctx.ns('storage')['manifest']
         return self._partial_receipt(manifest, await run_blocking(self._staged, manifest))
 
+    async def preview_retention(self, ctx: PipelineContext) -> dict:
+        manifest = ctx.ns('storage')['manifest']
+        plan, _ = retention_plan(manifest, await run_blocking(self._staged, manifest))
+        return plan
+
+    async def retain_landed(self, ctx: PipelineContext, revision: str) -> dict:
+        """只读复核用户看到的文件，不转存、清理或重命名。"""
+        manifest = ctx.ns('storage')['manifest']
+        plan, landed = retention_plan(manifest, await run_blocking(self._staged, manifest))
+        if plan['revision'] != revision:
+            raise NeedsManual('任务目录里的文件已变化，请重新查看后确认')
+        return self._receipt(manifest, landed, missing=plan['missing'], manual_retained=True)
+
     def _staged(self, manifest: dict) -> list[dict]:
         """暂存目录里现在的文件（与清单同样的记录结构）。"""
         return [file_record(x) for x in list_dir(self._require_client(), manifest['staging_cid'])]
@@ -329,6 +344,12 @@ class P115Storage(ShareStorage):
 
     async def reconcile(self, ctx: PipelineContext) -> dict[str, Any]:
         return await run_blocking(self._verify_sync, ctx)
+
+    async def rename_landed(self, ctx: PipelineContext) -> list[dict]:
+        """重命名只发生在核验回执落库后；按落地 ID 操作，不更改分享端文件。"""
+        manifest = ctx.ns('storage')['manifest']
+        return await run_blocking(rename_verified, manifest['files'], ctx.result['landed'],
+                                  lambda: self._staged(manifest), self._auth.rename)
 
     def _verify_sync(self, ctx: PipelineContext) -> dict[str, Any]:
         """只读核验。暂存目录为空且 115 明确说分享已不可用时，转存确定没有发生、以后也不会发生，按失败处理；

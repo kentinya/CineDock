@@ -7,6 +7,38 @@ export function initialFileCoverage(file: Pick<IFileReviewItem, 'pairs' | 'revie
   return (file.prefill ?? !file.review) ? formatFileCoverage(file.pairs) : '';
 }
 
+const extension = (name: string) => /\.[a-z0-9]+$/i.exec(name)?.[0] ?? '';
+
+export function fileRenameTarget(original: string, value: string): string | undefined {
+  const name = value.trim();
+  if (!name || name === original) return undefined;
+  if (name.startsWith('.') || /[<>:"/\\|?*]/.test(name)
+      || [...name].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
+      || new TextEncoder().encode(name).length > 255) {
+    throw new Error('新文件名不能包含路径或特殊符号，且最多 255 字节');
+  }
+  if (extension(name).toLowerCase() !== extension(original).toLowerCase()) {
+    throw new Error(`新文件名请保留原扩展名 ${extension(original)}`);
+  }
+  return name;
+}
+
+/** 仅生成单集或同季连续多集的名称，避免把不连续集数误写成完整范围。 */
+export function episodeFileName(title: string, coverage: string, original: string): string {
+  const pairs = parseFileCoverage(coverage).sort(([s1, e1], [s2, e2]) => s1 - s2 || e1 - e2);
+  const [season, first] = pairs[0];
+  const last = pairs.at(-1)![1];
+  if (pairs.some(([s, e], i) => s !== season || e !== first + i)) {
+    throw new Error('跨季或不连续的集数请手动填写新文件名');
+  }
+  const label = (n: number) => String(n).padStart(2, '0');
+  const safeTitle = title.replace(/[<>:"/\\|?*]/g, ' ').trim().replace(/^\.+/, '').trim() || '剧集';
+  const range = first === last ? '' : `-E${label(last)}`;
+  const suggestion = `${safeTitle} - S${label(season)}E${label(first)}${range}${extension(original)}`;
+  fileRenameTarget(original, suggestion);
+  return suggestion;
+}
+
 /** S01:1-3,5; S02:1 — per file, with the same limits as the transfer worker. */
 export function parseFileCoverage(value: string): EpisodePair[] {
   const pairs: EpisodePair[] = [];

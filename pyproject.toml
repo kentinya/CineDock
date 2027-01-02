@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cinedock"
-version = "0.1.5"
+version = "0.1.6"
 description = "CineDock 从 Telegram 和 RSS 识别分享和 ed2k，结合 Jellyfin 与历史记录去重转存。"
 readme = "README.md"
 requires-python = ">=3.12"

@@ -21,6 +21,13 @@ export interface IBatchResult {
   failed: Array<{ task_id: string; error: string }>;
 }
 
+interface IRetentionPreview {
+  version: number;
+  revision: string;
+  files: Array<{ name: string; size: number; expected_size: number | null; sha1_mismatch: boolean }>;
+  missing: string[];
+}
+
 export const taskApi = {
   list: (filters: ITaskFilters = {}) => get<{ items: ITaskSummary[] }>(`tasks${query({ ...filters })}`),
   get: (taskId: string) => get<ITaskDetail>(`tasks/${taskId}`),
@@ -31,8 +38,11 @@ export const taskApi = {
     patch<ITaskDetail>(`tasks/${taskId}/parsed`, { values }),
   reviewFiles: (taskId: string) => get<IFileReview>(`tasks/${taskId}/files`),
   queueFiles: (taskId: string, body: {
-    version: number; revision: string; files: Array<{ id: string; pairs: EpisodePair[] }>;
+    version: number; revision: string; files: Array<{ id: string; pairs: EpisodePair[]; rename_to?: string }>;
   }) => post<{ ok: boolean }>(`tasks/${taskId}/files`, body),
+  reviewRetention: (taskId: string) => get<IRetentionPreview>(`tasks/${taskId}/confirm-retain`),
+  confirmRetention: (taskId: string, body: Pick<IRetentionPreview, 'version' | 'revision'>) =>
+    post<{ ok: boolean }>(`tasks/${taskId}/confirm-retain`, body),
   /** saveDirAlias 只对 approve 生效：统一改存到该目录。reject 对失败或待人工的任务是「忽略」。 */
   batch: (taskIds: string[], action: 'approve' | 'reject' | 'retry' | 'reparse', saveDirAlias?: string) =>
     post<IBatchResult>('tasks/batch', { task_ids: taskIds, action, save_dir_alias: saveDirAlias || null }),
